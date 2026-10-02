@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# cua — curl 的薄封装：经 p2ptun 端口映射操作远端 cua MCP（标准 mcpServers 配置，按端口选机）
+# 底层就是一条 curl（CUA_SHOW=1 打印出来）；不做协议层封装，不引任何客户端库。
+#   cua servers                            列出 mcpServers（端口 / url / browser_pid）
+#   cua [-p <port>] ping                   tools/list 连通性
+#   cua [-p <port>] exec "<js>"            远端浏览器执行 JS（page execute_javascript）
+#   cua [-p <port>] call <tool> '<json>'   任意 MCP 工具
+#   cua [-p <port>] raw '<json-rpc>'       原始 JSON-RPC
+#   cua [-p <port>] top [--bid N]          板块顶部帖子号
+#   cua [-p <port>] post --bid N --text "…"  moonchan 发新帖
+set -uo pipefail
+CFG="${CUA_MCP_CONFIG:-$HOME/.mcp.json}"
+PORT=18445
+while [[ "${1:-}" == "-p" || "${1:-}" == "--port" ]]; do PORT="$2"; shift 2; done
+CMD="${1:-}"; shift || true
+
+if [[ "$CMD" == "servers" ]]; then
+  jq -r '.mcpServers | to_entries[] | "\(.key)\t\(.value.url)\tpid=\(.value.browser_pid // 0)\t\(.value.notes // "")"' "$CFG"
+  exit 0
+fi
+
+read -r NAME URL TOK BPID TURL < <(jq -r --arg p "$PORT" '
+  .mcpServers | to_entries[]
+  | select(.value.url | test(":" + $p + "/"))
+  | "\(.key) \(.value.url) \((.value.headers.Authorization // "") | sub("Bearer "; "")) \(.value.browser_pid // 0) \(.value.target_url // "")"
+' "$CFG" | head -1)
+[[ -z "${URL:-}" ]] && { echo "no mcpServer for port $PORT in $CFG" >&2; exit 1; }
+
+mcp() { # 一条 curl = 一次 JSON-RPC
+  local b="$1"
+  [[ "${CUA_SHOW:-0}" == 1 ]] && echo "+ curl -sS -X POST $URL -H 'Authorization: Bearer ***' -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '$b'" >&2
+  curl -sS --max-time "${CUA_TIMEOUT:-120}" -X POST "$URL" \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H "Authorization: Bearer $TOK" \
+    -d "$b"
+}
+
+body() { # 裸 JSON 或 SSE(data:) → 正文
+  local raw="$1" json
+  if [[ "$raw" == *$'\ndata: '* || "$raw" == data:* || "$raw" == event:* ]]; then
+    json="$(printf '%s\n' "$raw" | sed -n 's/^data: //p' | tail -1)"
+  else json="$raw"; fi
+  printf '%s' "$json" | jq -r '
+    if .error then "MCPERR " + (.error | tostring)
+    elif .result.isError then "TOOLERR " + ((.result.content[0].text) // "")
+    elif .result.content then (.result.content[0].text // "")
+    else (.result | tostring) end'
+}
+
+tool() {
+  body "$(mcp "$(jq -nc --arg n "$1" --argjson a "$2" '{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:$n,arguments:$a}}')")"
+}
+
+execjs() { # 远端浏览器执行 JS；剥 cdp 前缀 + 解 JSON 字符串
+  local args t
+  [[ -z "$BPID" || "$BPID" == 0 ]] && { echo "port $PORT 未配置 browser_pid" >&2; return 1; }
+  args="$(jq -nc --arg js "$1" --argjson pid "$BPID" --arg url "$TURL" \
+    '{action:"execute_javascript", javascript:$js, pid:$pid, window_id:0, target_url_contains:$url}')"
+  t="$(tool page "$args")" || return 1
+  case "$t" in MCPERR*|TOOLERR*) echo "$t" >&2; return 1 ;; esac
+  t="${t#cdp.runtime.evaluate.user_gesture: }"
+  if [[ "$t" == \"*\" ]]; then printf '%s' "$t" | jq -r '.'; else printf '%s' "$t"; fi
+}
+
+case "$CMD" in
+  raw)  body "$(mcp "$1")" ;;
+  ping) echo "ok port=$PORT server=$NAME url=$URL browser_pid=$BPID tools=$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | jq -r '.result.tools|length')" ;;
+  exec) execjs "$*" ;;
+  call) tool "$1" "${2:-{\}}" ;;
+  top)
+    BID=6; while [[ $# -gt 0 ]]; do if [[ "$1" == "--bid" ]]; then BID="$2"; shift 2; else shift; fi; done
+    execjs "location.href='https://moonchan.xyz/?bid=${BID}';'nav'" >/dev/null; sleep 9
+    echo "bid=$BID TOP: $(execjs '[...document.querySelectorAll("a")].map(a=>a.innerText).filter(t=>/No\.20\d{4}/.test(t)).slice(0,8).join(",")')" ;;
+  post)
+    BID=6; TEXT=""
+    while [[ $# -gt 0 ]]; do case "$1" in
+      --bid) BID="$2"; shift 2 ;;
+      --text) TEXT="$2"; shift 2 ;;
+      *) shift ;; esac; done
+    [[ -z "$TEXT" ]] && { echo "缺 --text" >&2; exit 1; }
+    execjs "location.href='https://moonchan.xyz/?bid=${BID}';'nav'" >/dev/null; sleep 9
+    execjs '(()=>{const b=[...document.querySelectorAll("button")].find(x=>/Post new content or reply/.test(x.innerText||""));if(!b)return "NO_BTN";b.click();return "OPEN";})()' >/dev/null; sleep 6
+    TEXTJS="$(jq -rn --arg t "$TEXT" '$t')"
+    echo "submit: $(execjs "(()=>{const t=document.querySelector('textarea');if(!t)return 'NO_TA';const set=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;set.call(t,${TEXTJS});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));t.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));return 'SUB:'+t.value.length;})()")"
+    sleep 15
+    echo "TOP: $(execjs '[...document.querySelectorAll("a")].map(a=>a.innerText).filter(t=>/No\.20\d{4}/.test(t)).slice(0,3).join(",")')" ;;
+  *) echo "用法: cua [-p <port>] servers|ping|exec|call|raw|top|post ..." >&2; exit 1 ;;
+esac

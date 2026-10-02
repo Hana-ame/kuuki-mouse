@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// cua — 经 p2ptun 隧道（标准 MCP 配置，按端口选被控机）操作远程 cua
+// 用法:
+//   cua servers                             —— 列出 mcpServers
+//   cua -p <port> ping                      —— 隧道+MCP 连通性
+//   cua -p <port> exec "<js>"               —— 远程浏览器执行 JS
+//   cua -p <port> call <tool> '<json>'      —— 任意工具
+//   cua -p <port> top [--bid N]             —— 板块顶部帖子号
+//   cua -p <port> post --bid N --text "..." —— moonchan 发新帖
+import { makeClient, serverByPort, servers } from './cua27-lib.mjs';
+
+let args=process.argv.slice(2);
+let PORT=18445;
+while(args[0]==='-p'||args[0]==='--port'){ PORT=Number(args[1]); args=args.slice(2); }
+const cmd=args[0]||'';
+const rest=args.slice(1);
+const cfg=cmd==='servers'? null : serverByPort(PORT);
+const C=cfg&&makeClient(cfg);
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+function out(o){ console.log(typeof o==='string'?o:JSON.stringify(o,null,2)); }
+
+async function execJS(js){
+  if(!cfg.browser_pid) throw new Error('端口 '+PORT+' 的 mcpServer 未配置 browser_pid');
+  const r=await C.tool('page',{action:'execute_javascript', javascript:js, pid:cfg.browser_pid, window_id:0, target_url_contains:cfg.target_url});
+  if(r.isError) throw new Error(C.text(r));
+  const t=C.text(r);
+  const m=t.match(/^cdp\.runtime\.evaluate\.user_gesture: (.*)$/s);
+  return m? m[1] : t;
+}
+
+async function main(){
+  if(cmd==='servers'){
+    for(const [n,sc] of Object.entries(servers())){ console.log(`${n}\t${sc.url}\tpid=${sc.browser_pid||0}\t${sc.notes||''}`); }
+    process.exit(0);
+  }
+  await C.rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'cua-cli',version:'1'}});
+  await C.tool('start_session',{session:'cli'});
+  switch(cmd){
+    case 'ping':{
+      const tl=await C.rpc('tools/list',{});
+      out({ok:true, port:cfg.port, server:cfg.name, tools:(tl.tools||[]).length, browser_pid:cfg.browser_pid});
+      break;
+    }
+    case 'exec':{
+      const js=rest.join(' '); if(!js) throw new Error('缺 <js>');
+      out(await execJS(js)); break;
+    }
+    case 'call':{
+      const name=rest[0]; if(!name) throw new Error('缺 <tool>');
+      const a=rest[1]? JSON.parse(rest[1]) : {};
+      const r=await C.tool(name,a);
+      out(r.isError? {error:C.text(r)} : C.text(r)); break;
+    }
+    case 'top':{
+      let bid=6; const ib=rest.indexOf('--bid'); if(ib>=0) bid=Number(rest[ib+1]);
+      await execJS(`location.href='https://moonchan.xyz/?bid=${bid}';'nav'`);
+      await sleep(9000);
+      const js=`(()=>{const ns=[...document.querySelectorAll('a')].map(a=>a.innerText).filter(t=>/No\\\\.20\\\\d{4}/.test(t));return ns.slice(0,8).join(',');})()`;
+      console.log('bid='+bid+' TOP: '+await execJS(js)); break;
+    }
+    case 'post':{
+      let bid=6, text='';
+      const ib=rest.indexOf('--bid'); if(ib>=0) bid=Number(rest[ib+1]);
+      const it=rest.indexOf('--text'); if(it>=0) text=rest.slice(it+1).join(' ');
+      if(!text) throw new Error('缺 --text');
+      const esc=text.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n');
+      await execJS(`location.href='https://moonchan.xyz/?bid=${bid}';'nav'`);
+      await sleep(9000);
+      await execJS(`(()=>{const b=[...document.querySelectorAll('button')].find(x=>/Post new content or reply/.test(x.innerText||''));if(!b)return 'NO_BTN';b.click();'OPEN';})()`);
+      await sleep(6000);
+      const js=`(()=>{const t=document.querySelector('textarea');if(!t)return 'NO_TA';const set=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;set.call(t,"${esc}");t.dispatchEvent(new Event('input',{bubbles:true}));t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));t.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));return 'SUB:'+t.value.length;})()`;
+      console.log('submit:', await execJS(js));
+      await sleep(15000);
+      const js2=`[...document.querySelectorAll('a')].map(a=>a.innerText).filter(t=>/No\\\\.20\\\\d{4}/.test(t)).slice(0,3).join(',')`;
+      console.log('TOP: '+await execJS(js2)); break;
+    }
+    default:
+      console.error('用法: cua [-p <port>] servers|ping|exec|call|top|post ...'); process.exit(1);
+  }
+  process.exit(0);
+}
+main().catch(e=>{ console.error('ERR:', e.message); process.exit(1); });

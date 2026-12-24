@@ -3,6 +3,13 @@
 `ws_server` / `grpc_server` / `peerjs_server` **都只是翻译层**，真正的动作只有
 `RemoteService.handle(op, args)` 一份。这是整个扩展的地基。
 
+（2026-12-25 `refactor/agent-core` 之后）受控端 op 实现按域拆在 `remote/ops/`：
+`system.py`（`ping` / `info` / `notify` / `kuuki`）、`screen.py`、`mouse.py`、
+`keyboard.py`、`window.py`；每个模块导出 `OPS = ((op 名, handler, (别名, ...)), ...)`，
+handler 签名 `(service, args) -> dict`。`remote/op_registry.py` 校验唯一性并绑定成
+`RemoteService.handlers` / `.aliases`（仍是实例上的可变 dict，运行期临时注入 op
+的用法不变）；`remote/service.py` 只剩门面（解析、信封、异常归一）。
+
 ## 加新 op 时必须两侧都跟
 
 - WS 走 args dict 直接透传

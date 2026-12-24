@@ -646,6 +646,23 @@ WS 的 `op` 与 gRPC 的 RPC 语义一致; 带 `*` 的是短别名。
 > (见 `docs/knowledge/arch-one-impl-three-transports.md` 与
 > `docs/knowledge/todo-open-items.md`)。
 
+### 7.1 代码结构 (受控端核心)
+
+`refactor/agent-core` 之后受控端核心分四层, 传输层 (ws / grpc / peerjs) 只认
+`RemoteService.handle(op, args)`:
+
+| 层 | 位置 | 职责 |
+|---|---|---|
+| 门面 | `remote/service.py` | `RemoteService`: 构造、延迟建 controller、`resolve_op`、请求信封 (`id/op/args/batch`)、异常归一、`capture` 门面 |
+| 目录 | `remote/op_registry.py` + `remote/ops/` | 校验 `OPS` 目录 (op 名/别名唯一) 并绑定到实例的 `handlers` / `aliases`; 分域实现: `ops/system.py` / `ops/screen.py` / `ops/mouse.py` / `ops/keyboard.py` / `ops/window.py` |
+| 参数/错误 | `remote/params.py` + `remote/errors.py` + `remote/version.py` | `as_int` / `as_float` / `as_str` / `as_bool` / `click_plan` / `parse_points`; `RemoteError`; `VERSION` |
+| 执行后端 | `remote/screen.py` / `input.py` / `ocr.py` / `vision.py` / `calibrate.py` / `monitor.py` / `window.py` / `toast.py` | 真正的截屏 / 输入注入 / OCR / 视觉定位 / 校准 / 窗口 / 角标 |
+
+每个 op handler 的签名是 `(service, args) -> dict`; 各域模块在文件末尾用
+`OPS = ((op 名, handler, (别名, ...)), ...)` 声明属于它的 op。
+`service.handlers` / `.aliases` 仍是每个实例独立的可变 dict (测试/调用方运行期
+注入临时 op 的用法不变, 也不会污染全局目录)。
+
 ## 8. 截屏实现与已知限制
 
 ### 只有一个后端: `PIL.ImageGrab`

@@ -43,7 +43,7 @@ PyInstaller 配 datas, 少一处"打包后找不到文件"的风险。
 ------
 返回的 ``x/y/w/h`` 一律是**图坐标** (喂进来的那张图的像素), 与
 ``remote/vision.py`` 的约定一致。要换成能喂给 ``mouse.click`` 的屏幕坐标, 由
-``service._op_screen_ocr`` 统一做 (那里才知道帧有没有被缩放、裁过、以及这一帧
+``remote/ops/screen.py`` 的 ``ocr`` handler 统一做 (那里才知道帧有没有被缩放、裁过、以及这一帧
 在虚拟桌面里的原点)。
 """
 

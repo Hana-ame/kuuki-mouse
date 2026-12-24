@@ -7,7 +7,10 @@
 ----
 ``screen``    截屏 (只有一个后端: ``PIL.ImageGrab``) 与裁剪、缩放、编码
 ``input``     鼠标键盘控制 (扩展项目根的 ``controller.PynputMouseController``)
-``service``   操作注册表 (``mouse.move`` / ``keyboard.type`` / ``screen.screenshot`` …)
+``service``   受控端核心门面 (``RemoteService``: op 解析 / 请求信封 / 异常归一)
+``op_registry`` / ``ops``  op 目录与分域实现 (system / screen / mouse / keyboard / window)
+``params``    参数解析助手 (``as_int`` / ``as_bool`` / ``click_plan`` / ``parse_points``)
+``errors``     ``RemoteError``
 ``ws_server`` WebSocket 服务端 (JSON 请求 + 二进制截屏帧 + 流式推帧)
 ``grpc_server`` gRPC 服务端 (protobuf 强类型 + 服务端流式截屏)
 ``peerjs_server`` PeerJS 服务端 (公开 broker + 房间码, 自带应用层分块)

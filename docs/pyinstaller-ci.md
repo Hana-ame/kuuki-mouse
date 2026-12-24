@@ -60,7 +60,7 @@ dist/kuuki-agent/kuuki-agent.exe --selftest
 | 位置 | 运行期 import |
 |---|---|
 | `remote/peerjs_server.py` / `remote/peerjs_client.py` | `from peerjs.peer import Peer, PeerOptions` |
-| `remote/service.py` (kuuki 透传) | `from app import handle_message` |
+| `remote/ops/system.py` (kuuki 透传) | `from app import handle_message` |
 | `remote/input.py` | `from controller import PynputMouseController` |
 
 所以 spec 里 `hiddenimports` 那一长串不是凑数。改完 spec 记得跑

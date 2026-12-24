@@ -1,7 +1,7 @@
 """检查 PyInstaller 产物里**惰性导入**的依赖是否真的打进去了。
 
 为什么需要它: 项目里有几处 import 发生在函数体内 (``remote/peerjs_*.py`` 里的
-``from peerjs.peer import Peer``、``remote/service.py`` 的 ``from app import handle_message``、
+``from peerjs.peer import Peer``、``remote/ops/system.py`` 的 ``from app import handle_message``、
 ``remote/input.py`` 的 ``from controller import PynputMouseController``), PyInstaller 的静态
 分析看不见它们。``--help`` / ``--version`` 这类冒烟根本走不到这些分支 —— exe 看着是好的,
 用户一开 PeerJS 就 ModuleNotFoundError。
@@ -32,7 +32,11 @@ from utf8_stdio import force_utf8_stdio  # noqa: E402
 
 #: 必须出现在产物里的模块。分三组, 缺哪组对应哪条链路会炸。
 REQUIRED = {
-    "远程核心": ["remote", "remote.service", "remote.screen", "remote.ws_server",
+    "远程核心": ["remote", "remote.service", "remote.op_registry", "remote.params",
+                 "remote.errors", "remote.version",
+                 "remote.ops", "remote.ops.system", "remote.ops.screen",
+                 "remote.ops.mouse", "remote.ops.keyboard", "remote.ops.window",
+                 "remote.screen", "remote.ws_server",
                  "remote.grpc_server", "remote.peerjs_server"],
     # gRPC 传输的运行必需: *pb2.py 被 .gitignore 挡了一道 (有 !remote/proto/*.py 例外),
     # 真丢了的话服务端起得来、一连就炸, 所以单独列一组盯着
@@ -41,8 +45,9 @@ REQUIRED = {
     # 全是运行期惰性 import 的, 静态分析抓不到 —— 本脚本存在的理由
     "惰性导入": ["peerjs", "peerjs.peer", "peerjs.dataconnection", "peerjs.api",
                  "app", "controller", "attitude"],
-    # remote 的子模块里也有几个是**函数体内** import 的 (service.py 里
-    # `from . import monitor` / calibrate / window / toast / input):
+    # remote 的子模块里也有几个是**函数体内** import 的 (ops/screen.py 里
+    # `from .. import monitor` / calibrate, ops/window.py 的 window, ops/system.py 的
+    # input / toast, ops/screen.py 的 ocr):
     # collect_submodules("remote") 应该能覆盖它们, 但"应该"不算证据 —— 漏一个
     # 的表现是 exe 能起、一调那个 op 才 ModuleNotFoundError, 和上面那组同一类风险,
     # 所以一起盯住。

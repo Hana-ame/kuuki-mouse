@@ -70,7 +70,9 @@
 两个翻译层都要跟」这条约定（《为自己写》见 `arch-one-impl-three-transports.md`）目前只对
 鼠标键盘那部分成立。
 
-**加完 op 要动的五处**：`service.py` 的 handlers/aliases → proto + 重新
+**加完 op 要动的五处**：`remote/ops/<域>.py` 的 `OPS`（op 名 + handler + 别名，
+由 `remote/op_registry.py` 校验并绑定，不再改 `service.py` 的 handlers/aliases 字面量）
+→ proto + 重新
 `bash remote/proto/gen_proto.sh` → `grpc_server.py` 的映射 → `client.py` 的构造与
 子命令 → `ctl.py` 的命令翻译。
 少一处就静默少一条传输，跑

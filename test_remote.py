@@ -262,6 +262,69 @@ def test_service_kuuki_passthrough_unknown_message():
     assert result["handled"] is False
 
 
+# ================================================================ op 目录 / 注册表
+
+
+def test_op_catalog_is_single_source_of_truth():
+    """``remote.ops.OPS`` 是受控端 op 名与别名的唯一来源, 服务实例只是绑定结果。"""
+    from remote.ops import OPS
+
+    service = RemoteService(screen=fake_screen(), controller=fake_controller()[0])
+    assert tuple(service.handlers) == tuple(spec.name for spec in OPS)
+    assert len(OPS) == 30
+
+    aliases = {}
+    for spec in OPS:
+        assert callable(spec.handler), spec.name
+        for alias in spec.aliases:
+            aliases[alias] = spec.name
+    assert service.aliases == aliases
+    assert len(aliases) == 39
+
+    for alias, target in aliases.items():
+        assert service.resolve_op(alias) == target
+        assert target in service.handlers, f"别名 {alias} 指向不存在的 op {target}"
+
+    caps = service.handle("info", {})["capabilities"]
+    assert caps == sorted(service.handlers) + sorted(service.aliases)
+
+
+def test_service_handler_table_is_mutable_without_polluting_catalog():
+    """运行期往 service.handlers / aliases 注入临时 op 仍然有效 (PeerJS 测试就在用),
+    但只属于这个实例, 不会改到全局目录或下一个实例。"""
+    from remote.service import DEFAULT_REGISTRY
+
+    one = RemoteService(screen=fake_screen())
+    one.handlers["big.left"] = lambda args: {"blob": "L"}
+    one.aliases["bl"] = "big.left"
+    assert one.handle("big.left", {}) == {"blob": "L"}
+    assert one.resolve_op("bl") == "big.left"
+    assert one.handle("bl", {}) == {"blob": "L"}
+
+    two = RemoteService(screen=fake_screen())
+    assert "big.left" not in two.handlers and "bl" not in two.aliases
+    assert "big.left" not in DEFAULT_REGISTRY.names
+
+
+def test_op_registry_rejects_duplicate_and_colliding_declarations():
+    from remote.op_registry import OpRegistry
+    from remote.ops import OpSpec
+
+    def handler(service, args):
+        return {}
+
+    with pytest.raises(ValueError):
+        OpRegistry([OpSpec("a", handler), OpSpec("a", handler)])
+    with pytest.raises(ValueError):
+        OpRegistry([OpSpec("a", handler, ("x",)), OpSpec("b", handler, ("x",))])
+    with pytest.raises(ValueError):
+        OpRegistry([OpSpec("a", handler, ("b",)), OpSpec("b", handler)])
+    with pytest.raises(ValueError):
+        OpRegistry([OpSpec("a", handler, ("a",))])
+    with pytest.raises(ValueError):
+        OpRegistry([])
+
+
 # ================================================================ X11 键预检
 
 

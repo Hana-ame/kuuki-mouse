@@ -17,7 +17,7 @@ PyInstaller 的静态分析看不见, 打出来的 exe 会在用到时才 Module
   1. ``remote/peerjs_*.py`` 在函数内 ``from peerjs.peer import Peer`` —— peerjs 是
      项目里 fork 的一份 (``peerjs/`` 目录, 无 ``__init__.py``, 隐式命名空间包),
      PyInstaller 的 collect_submodules 对命名空间包不保证奏效, 所以显式列全。
-  2. ``remote/service.py`` 的 ``from app import handle_message`` (kuuki 透传)。
+  2. ``remote/ops/system.py`` 的 ``from app import handle_message`` (kuuki 透传)。
   3. ``remote/input.py`` 的 ``from controller import PynputMouseController``。
 
 另外 grpc / av / aioice 这些带 C 扩展的包, hook 覆盖不全, 一并补。
@@ -61,7 +61,7 @@ def _data(name):
 project_hidden = (
     _collect("remote")
     + [
-        # remote/service.py 的 kuuki 透传 (函数内 import, 静态分析抓不到)
+        # remote/ops/system.py 的 kuuki 透传 (函数内 import, 静态分析抓不到)
         "app",
         "attitude",
         # remote/input.py 的鼠标控制器 (同上)

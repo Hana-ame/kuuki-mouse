@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Optional, Sequence
 
 from .peerjs_server import PeerJsChunker
@@ -31,12 +32,27 @@ class PeerJsClient:
         secure: bool = True,
         timeout: float = 30.0,
         serialization: str = "json",
+        peer_host: Optional[str] = None,
+        peer_port: Optional[int] = None,
+        peer_path: Optional[str] = None,
+        ice_servers=None,
+        retries: Optional[int] = None,
+        retry_delay: float = 1.5,
     ):
         self.peer_id = peer_id  # 目标主机 id, 形如 kuuki-mouse-ABCDE
         self.token = token
         self.secure = secure
         self.timeout = timeout
         self.serialization = serialization
+        self.peer_host = peer_host
+        self.peer_port = peer_port
+        self.peer_path = peer_path
+        self.ice_servers = ice_servers
+        if retries is None:
+            env_retries = os.environ.get("KUUKI_PEER_RETRIES")
+            retries = int(env_retries) if env_retries else 0
+        self.retries = max(0, int(retries))
+        self.retry_delay = max(0.0, float(retry_delay))
 
         self._peer = None
         self._conn = None
@@ -48,16 +64,44 @@ class PeerJsClient:
         self.last_capture: Optional[dict] = None
 
     # ---------------- 连接 ----------------
-    async def connect(self, timeout: Optional[float] = None) -> None:
-        from peerjs.enums import ConnectionEventType, PeerEventType
-        from peerjs.peer import Peer, PeerOptions
+    async def connect(self, timeout: Optional[float] = None, retries: Optional[int] = None) -> None:
+        max_retries = self.retries if retries is None else max(0, int(retries))
+        last_exc: Optional[BaseException] = None
+        for attempt in range(max_retries + 1):
+            try:
+                await self._connect_once(timeout=timeout)
+                return
+            except Exception as exc:
+                last_exc = exc
+                await self.close()
+                if attempt < max_retries:
+                    delay = self.retry_delay * (2 ** attempt)
+                    log.warning(
+                        "PeerJS 连接 %s 失败 (%s), %.1fs 后第 %d/%d 次重试",
+                        self.peer_id, exc, delay, attempt + 1, max_retries,
+                    )
+                    await asyncio.sleep(delay)
+        assert last_exc is not None
+        raise last_exc
 
-        from .ice import patch_aioice_addresses
+    async def _connect_once(self, timeout: Optional[float] = None) -> None:
+        from peerjs.enums import ConnectionEventType, PeerEventType
+        from peerjs.peer import Peer
+
+        from .ice import build_peer_options, patch_aioice_addresses
 
         patch_aioice_addresses()
+        self._connected.clear()
 
         # 客户端用随机 id (空 id 让 broker 分配)
-        self._peer = Peer(None, PeerOptions(secure=self.secure))
+        opts = build_peer_options(
+            secure=self.secure,
+            peer_host=self.peer_host,
+            peer_port=self.peer_port,
+            peer_path=self.peer_path,
+            ice_servers=self.ice_servers,
+        )
+        self._peer = Peer(None, opts)
 
         def on_open(_peer_id):
             log.debug("客户端 peer 已注册: %s", _peer_id)

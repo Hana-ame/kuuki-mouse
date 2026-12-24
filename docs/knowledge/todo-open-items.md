@@ -38,7 +38,7 @@
 ## 未做的验证
 
 - **PeerJS 跨 NAT**（本机只有一台；同机 WebRTC 走 host 候选，跨网才真需要 STUN）
-- 弱网 / 重连：现在的行为是超时后标 offline，**不重试**
+- 弱网 / 重连：已为 `PeerJsClient.connect` 和 `remote.ctl` 补上指数退避重试（`--retries` / `KUUKI_PEER_RETRIES`）以及自定义 TURN/PeerServer 配置（`--ice-servers` / `--peer-host` / `KUUKI_ICE_SERVERS`），真机跨对称 NAT 仍待实测
 - **多显示器上的坐标校准**：前置能力 `screen.monitors` 已备好（2026-09-21，
   枚举显示器/虚拟桌面边界/单点查询，见 `remote/README.md` 3.1.3），但
   `screen.calibrate` 本身只在单屏上验过（1680×1050，残差 0.44px）。它的主要
@@ -87,6 +87,5 @@
 
 ## 小瑕疵
 
-- 文档里客户端示例仍是 `/tmp/shot.png`、`/tmp/frames` 这类 Linux 风格路径
-  （受控端已限定 Windows，示例该跟着改）
+- ~~文档里客户端示例仍是 `/tmp/shot.png`、`/tmp/frames`~~（已改为相对路径 `shot.png` / `frames`）
 - `legacy/deepseek.html` 已加进 `.gitignore`（文件保留，只是不入库）

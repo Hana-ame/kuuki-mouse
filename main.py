@@ -139,7 +139,13 @@ async def run(room: str) -> None:
     # ---------- PeerJS 主机 (0.peerjs.com 公开 cloud broker) ----------
     # 注意: Python 移植版 PeerOptions.secure 默认 False, 但 cloud broker 只接受 wss(443),
     #       必须显式 secure=True (浏览器版会自动按页面 https 推断)。
-    peer = Peer(peer_id, PeerOptions(secure=True))
+    try:
+        from remote.ice import build_peer_options, patch_aioice_addresses
+        patch_aioice_addresses()
+        peer_opts = build_peer_options(secure=True)
+    except Exception:
+        peer_opts = PeerOptions(secure=True)
+    peer = Peer(peer_id, peer_opts)
 
     def on_conn(conn):
         peer_online.set()

@@ -121,13 +121,13 @@ python -m remote.client ws op keyboard.hold --args '{"key":"f2","ms":600}'
 python -m remote.client ws op keyboard.check --args '{"keys":["a","enter","f13","中"]}'
 python -m remote.client ws windows --process msedge
 python -m remote.client ws focus --title "Gemini"   # 切前台 + 确认, 之后输入有确定归宿
-python -m remote.client ws screenshot /tmp/shot.png --max-width 1280 --draw-cursor
-python -m remote.client ws calibrate --max-width 1280 --save /tmp/calib.json
-python -m remote.client ws locate --saturated --calib /tmp/calib.json --max-width 1280
-python -m remote.client ws watch /tmp/frames --fps 2 --count 5 --format jpeg --max-width 1280
+python -m remote.client ws screenshot shot.png --max-width 1280 --draw-cursor
+python -m remote.client ws calibrate --max-width 1280 --save calib.json
+python -m remote.client ws locate --saturated --calib calib.json --max-width 1280
+python -m remote.client ws watch frames --fps 2 --count 5 --format jpeg --max-width 1280
 python -m remote.client grpc info
-python -m remote.client grpc screenshot /tmp/shot.jpg --format jpeg --quality 70
-python -m remote.client grpc stream /tmp/frames --fps 2 --count 5
+python -m remote.client grpc screenshot shot.jpg --format jpeg --quality 70
+python -m remote.client grpc stream frames --fps 2 --count 5
 ```
 
 带 token 时加 `--token XXX` (WS 拼进 URL + 握手头, gRPC 放进 metadata)。
@@ -197,10 +197,10 @@ python -m remote.client ws locate --diff-with before.png
 python -m remote.client ws calibrate
 
 # 顺带按 1280 宽缩放做, 并把 fit 存下来
-python -m remote.client ws calibrate --max-width 1280 --save /tmp/calib.json
+python -m remote.client ws calibrate --max-width 1280 --save calib.json
 
 # 之后 locate 就用实测出来的换算 (缩放 + 平移), 不再只看帧头
-python -m remote.client ws locate --saturated --calib /tmp/calib.json --max-width 1280
+python -m remote.client ws locate --saturated --calib calib.json --max-width 1280
 ```
 
 报告的重点字段 (1680x1050 按 1280 宽跑的真实输出):
@@ -417,9 +417,9 @@ python -m remote.ctl calibrate -g local --max-width 1280   # 每台各标定各�
 是可验证的 (全都返回同一个答案的话, 广播和单发就分不出来)。用来验证一主多从与多操纵端:
 
 ```bash
-python -m remote.dummy --count 3 --latency .08 --bootstrap-registry /tmp/swarm.json
-python -m remote.ctl ping --all --registry /tmp/swarm.json     # 三台各回各的答案
-python -m remote.ctl shot frames -a --registry /tmp/swarm.json # 三张不同尺寸的图
+python -m remote.dummy --count 3 --latency .08 --bootstrap-registry swarm.json
+python -m remote.ctl ping --all --registry swarm.json     # 三台各回各的答案
+python -m remote.ctl shot frames -a --registry swarm.json # 三张不同尺寸的图
 ```
 
 选项: `--transport ws|grpc|both` / `--latency` / `--jitter` / `--fail-ops mouse.click` (给最后一台

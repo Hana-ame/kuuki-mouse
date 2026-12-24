@@ -208,6 +208,10 @@ class PeerJsServer:
         peer_prefix: str = PEER_PREFIX,
         secure: bool = True,
         chunk_size: int = CHUNK_SIZE,
+        peer_host: Optional[str] = None,
+        peer_port: Optional[int] = None,
+        peer_path: Optional[str] = None,
+        ice_servers: Any = None,
     ):
         self.service = service
         self.room = room or gen_room_code()
@@ -215,6 +219,10 @@ class PeerJsServer:
         self.peer_prefix = peer_prefix
         self.secure = secure
         self.chunk_size = chunk_size
+        self.peer_host = peer_host
+        self.peer_port = peer_port
+        self.peer_path = peer_path
+        self.ice_servers = ice_servers
         self.peer_id = f"{peer_prefix}-{self.room}"
 
         self._peer = None
@@ -241,12 +249,19 @@ class PeerJsServer:
 
         # 过滤掉不可用的本机 ICE 候选 (断开的虚拟网卡常留 169.254.x.x,
         # aioice 会去 bind 它们并失败, 导致 P2P 通道建不起来) —— 见 remote/ice.py
-        from .ice import patch_aioice_addresses
+        from .ice import build_peer_options, patch_aioice_addresses
 
         patch_aioice_addresses()
 
         # fork 的 PeerOptions.secure 默认 False, 但 cloud broker 只收 wss(443)
-        self._peer = Peer(self.peer_id, PeerOptions(secure=self.secure))
+        opts = build_peer_options(
+            secure=self.secure,
+            peer_host=self.peer_host,
+            peer_port=self.peer_port,
+            peer_path=self.peer_path,
+            ice_servers=self.ice_servers,
+        )
+        self._peer = Peer(self.peer_id, opts)
         self._loop = asyncio.get_running_loop()
 
         def on_connection(conn):

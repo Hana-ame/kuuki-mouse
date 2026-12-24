@@ -150,6 +150,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="不开 PeerJS (默认开; 关了就只剩本地端口这几种连法)",
     )
     parser.add_argument("--room", default=None, help="PeerJS 房间码 (默认随机生成)")
+    parser.add_argument("--peer-host", default=None, help="自定义 PeerServer 主机 (默认 0.peerjs.com, 也可用 KUUKI_PEER_HOST)")
+    parser.add_argument("--peer-port", type=int, default=None, help="自定义 PeerServer 端口 (默认 443, 也可用 KUUKI_PEER_PORT)")
+    parser.add_argument("--peer-path", default=None, help="自定义 PeerServer 路径 (默认 /, 也可用 KUUKI_PEER_PATH)")
+    parser.add_argument("--ice-servers", default=None, help="自定义 STUN/TURN 列表 (JSON 或逗号分隔, 也可用 KUUKI_ICE_SERVERS)")
     parser.add_argument(
         "--token",
         default=os.environ.get("KUUKI_REMOTE_TOKEN"),
@@ -378,7 +382,15 @@ async def run_servers(args: argparse.Namespace, transports: list) -> int:
         grpc_server.start()
     if "peerjs" in transports:
         # PeerJS 不需要本地端口 —— 它注册到公开 broker, 靠房间码配对
-        peerjs_server = PeerJsServer(service, room=args.room, token=token)
+        peerjs_server = PeerJsServer(
+            service,
+            room=args.room,
+            token=token,
+            peer_host=args.peer_host,
+            peer_port=args.peer_port,
+            peer_path=args.peer_path,
+            ice_servers=args.ice_servers,
+        )
         await peerjs_server.start()
         await peerjs_server.wait_ready(timeout=20.0)
 

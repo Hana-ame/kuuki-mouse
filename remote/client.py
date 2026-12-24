@@ -634,6 +634,11 @@ def _build_parser() -> argparse.ArgumentParser:
     peer.add_argument("--peer", required=True, help="被控端 id, 形如 kuuki-mouse-ABCDE")
     peer.add_argument("--token", default=None)
     peer.add_argument("--timeout", type=float, default=30.0)
+    peer.add_argument("--peer-host", default=None, help="自定义 PeerServer 主机 (也可用 KUUKI_PEER_HOST)")
+    peer.add_argument("--peer-port", type=int, default=None, help="自定义 PeerServer 端口")
+    peer.add_argument("--peer-path", default=None, help="自定义 PeerServer 路径")
+    peer.add_argument("--ice-servers", default=None, help="自定义 STUN/TURN 列表 (JSON 或逗号分隔)")
+    peer.add_argument("--retries", type=int, default=0, help="连接失败时的自动重试次数")
     _add_actions(peer)
     return parser
 
@@ -1213,6 +1218,7 @@ async def _run_ws(args: argparse.Namespace) -> int:
                 result["saved_frame"] = args.save_frame
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+    print(f"WebSocket 客户端暂不支持命令: {args.action}", file=sys.stderr)
     return 2
 
 
@@ -1316,6 +1322,7 @@ def _run_grpc(args: argparse.Namespace) -> int:
                 result["saved_frame"] = args.save_frame
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
+    print(f"gRPC 客户端暂不支持命令: {args.action}", file=sys.stderr)
     return 2
 
 
@@ -1323,7 +1330,16 @@ async def _run_peerjs(args: argparse.Namespace) -> int:
     """PeerJS 客户端: 与服务端同构的 action 集合。"""
     from remote.peerjs_client import PeerJsClient
 
-    client = PeerJsClient(args.peer, token=args.token, timeout=args.timeout)
+    client = PeerJsClient(
+        args.peer,
+        token=args.token,
+        timeout=args.timeout,
+        peer_host=getattr(args, "peer_host", None),
+        peer_port=getattr(args, "peer_port", None),
+        peer_path=getattr(args, "peer_path", None),
+        ice_servers=getattr(args, "ice_servers", None),
+        retries=getattr(args, "retries", 0),
+    )
     await client.connect()
     try:
         if args.action in ("ping", "info"):
@@ -1414,6 +1430,7 @@ async def _run_peerjs(args: argparse.Namespace) -> int:
             return 0
     finally:
         await client.close()
+    print(f"PeerJS 客户端暂不支持命令: {args.action}", file=sys.stderr)
     return 2
 
 

@@ -43,7 +43,7 @@ import os
 
 log = logging.getLogger("kuuki.remote.ice")
 
-__all__ = ["patch_aioice_addresses", "is_unusable_address"]
+__all__ = ["patch_aioice_addresses", "is_unusable_address", "parse_ice_servers", "build_peer_options"]
 
 _patched = False
 
@@ -99,3 +99,85 @@ def patch_aioice_addresses() -> bool:
     _patched = True
     log.debug("已应用 aioice 本机候选地址过滤")
     return True
+
+
+def parse_ice_servers(raw):
+    """解析自定义 ICE/TURN 服务器配置。
+
+    支持三种输入:
+    - 已解析的 list[dict] (直接拷贝返回)
+    - JSON 字符串, 如 ``[{"urls":"turn:host:3478","username":"u","credential":"p"}]``
+    - 逗号分隔的 URL 字符串, 支持 ``stun:host:19302,turn:user:pass@host:3478``
+    """
+    import json
+    from urllib.parse import urlsplit
+
+    if not raw:
+        return None
+    if isinstance(raw, list):
+        return [dict(item) if isinstance(item, dict) else {"urls": str(item)} for item in raw]
+
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.startswith("["):
+        parsed = json.loads(text)
+        if not isinstance(parsed, list):
+            raise ValueError("ice_servers JSON 必须是数组")
+        return parsed
+
+    servers = []
+    for part in text.split(","):
+        entry = part.strip()
+        if not entry:
+            continue
+        # 支持 turn:user:pass@host:port 简写
+        if "@" in entry and ":" in entry:
+            scheme, rest = entry.split(":", 1)
+            creds, hostpart = rest.rsplit("@", 1)
+            if ":" in creds:
+                username, credential = creds.split(":", 1)
+                servers.append({
+                    "urls": f"{scheme}:{hostpart}",
+                    "username": username,
+                    "credential": credential,
+                })
+                continue
+        servers.append({"urls": entry})
+    return servers or None
+
+
+def build_peer_options(
+    secure: bool = True,
+    peer_host: str | None = None,
+    peer_port: int | None = None,
+    peer_path: str | None = None,
+    ice_servers=None,
+):
+    """构造 ``peerjs.peer.PeerOptions``, 支持自建 PeerServer 与自定义 STUN/TURN。
+
+    未传参数时会回退读取环境变量:
+    ``KUUKI_PEER_HOST`` / ``KUUKI_PEER_PORT`` / ``KUUKI_PEER_PATH`` / ``KUUKI_ICE_SERVERS``。
+    """
+    from peerjs.peer import PeerOptions
+    from peerjs.util import util
+
+    host = peer_host or os.environ.get("KUUKI_PEER_HOST") or util.CLOUD_HOST
+    env_port = os.environ.get("KUUKI_PEER_PORT")
+    port = int(peer_port) if peer_port is not None else (int(env_port) if env_port else util.CLOUD_PORT)
+    path = peer_path or os.environ.get("KUUKI_PEER_PATH") or "/"
+
+    raw_ice = ice_servers if ice_servers is not None else os.environ.get("KUUKI_ICE_SERVERS")
+    parsed_ice = parse_ice_servers(raw_ice)
+
+    kwargs = {
+        "host": host,
+        "port": port,
+        "path": path,
+        "secure": secure,
+    }
+    if parsed_ice:
+        base_cfg = dict(util.defaultConfig) if isinstance(util.defaultConfig, dict) else {}
+        base_cfg["iceServers"] = parsed_ice
+        kwargs["config"] = base_cfg
+    return PeerOptions(**kwargs)

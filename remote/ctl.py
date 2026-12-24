@@ -580,24 +580,34 @@ async def dispatch(
     machines: Sequence[Machine],
     worker,
     serial: bool = False,
+    retries: int = 0,
+    retry_delay: float = 0.5,
 ) -> List[dict]:
     """把 ``worker(machine)`` 分发给多台机器, 汇总成统一结构的结果列表。
 
     ``worker`` 是可等待函数, 抛异常即判失败。每台自带 ``machine.timeout``,
     超时统一报 ``TimeoutError`` 文案 (同一个错误不至于在不同机器上长得不一样)。
+    ``retries > 0`` 时在弱网/超时失败后按指数退避重试。
     """
     results: List[dict] = []
+    max_retries = max(0, int(retries))
 
     async def one(machine: Machine) -> dict:
         started = time.perf_counter()
-        try:
-            value = await asyncio.wait_for(worker(machine), timeout=machine.timeout)
-        except asyncio.TimeoutError:
-            return _failure(machine, TimeoutError(f"超过 {machine.timeout}s 未响应"), started)
-        except Exception as exc:  # noqa: BLE001 - 汇总要的是错误本身, 不是崩溃
-            return _failure(machine, exc, started)
-        elapsed = (time.perf_counter() - started) * 1000.0
-        return {"alias": machine.alias, "ok": True, "elapsed_ms": round(elapsed, 1), "result": value}
+        last_exc: Optional[BaseException] = None
+        for attempt in range(max_retries + 1):
+            try:
+                value = await asyncio.wait_for(worker(machine), timeout=machine.timeout)
+                elapsed = (time.perf_counter() - started) * 1000.0
+                return {"alias": machine.alias, "ok": True, "elapsed_ms": round(elapsed, 1), "result": value}
+            except asyncio.TimeoutError:
+                last_exc = TimeoutError(f"超过 {machine.timeout}s 未响应")
+            except Exception as exc:  # noqa: BLE001 - 汇总要的是错误本身, 不是崩溃
+                last_exc = exc
+            if attempt < max_retries:
+                await asyncio.sleep(retry_delay * (2 ** attempt))
+        assert last_exc is not None
+        return _failure(machine, last_exc, started)
 
     if serial:
         for machine in machines:
@@ -711,6 +721,10 @@ def _shared_options(parser: argparse.ArgumentParser, include: Sequence[str] = ()
         "--no-update", action="store_true", default=argparse.SUPPRESS,
         help="不把本次结果回填进 registry (不改 registry 文件)",
     )
+    group.add_argument(
+        "--retries", type=int, default=argparse.SUPPRESS,
+        help="弱网/超时失败时自动重试次数 (默认 0)",
+    )
 
 
 _SHARED_DEFAULTS = {
@@ -719,6 +733,7 @@ _SHARED_DEFAULTS = {
     "json": False,
     "serial": False,
     "no_update": False,
+    "retries": 0,
 }
 
 
@@ -1315,7 +1330,7 @@ async def _run_frames(args: argparse.Namespace, machines: Sequence[Machine]) -> 
         return {"frames": len(saved), "bytes": total_bytes, "dir": os.path.join(path, machine.alias),
                 "last": saved[-1] if saved else None}
 
-    return await dispatch(machines, worker, serial=args.serial)
+    return await dispatch(machines, worker, serial=args.serial, retries=getattr(args, "retries", 0))
 
 
 def main(argv=None) -> int:

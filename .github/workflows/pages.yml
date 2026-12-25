@@ -1,10 +1,14 @@
-# 部署手机页面 (web/) 到 GitHub Pages
+# 新版本手机 pad（v2，PeerJS + 多进数据源）部署到 GitHub Pages 的 /v2/ 子路径。
+# 保留 master 原版控制页在站点根路径，不覆盖旧版：/ = master/web，/v2/ = 本分支 web。
 # 仓库 Settings → Pages → Build and deployment → Source: GitHub Actions
-name: Deploy to GitHub Pages
+name: Deploy v2 Pad to GitHub Pages /v2
 
 on:
   push:
-    branches: [master, refactor/agent-core]
+    branches: [feat/peerjs-ingress-v2]
+    paths:
+      - 'web/**'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -21,12 +25,25 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url }}v2/
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout original controller page from master
+        uses: actions/checkout@v5
+        with:
+          ref: master
+          path: old
+      - name: Checkout v2 branch
+        uses: actions/checkout@v5
+        with:
+          path: new
+      - name: Assemble site (old root + v2/)
+        run: |
+          mkdir -p _site/v2
+          cp -R old/web/. _site/
+          cp -R new/web/. _site/v2/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: _site
       - uses: actions/deploy-pages@v4
         id: deployment

@@ -1,38 +1,54 @@
-"""Local HTTP + WebSocket transport adapter for the phone pad."""
+"""Retained WebSocket source adapter (kept, but disabled by default).
+
+The CLI no longer starts this listener — PeerJS is the active source and the
+local machine opens no port. If WS is enabled in the future, every WebSocket
+connection feeds the same `MultiSourceIngress` + classifier as PeerJS.
+"""
 from __future__ import annotations
 
-import asyncio
+import itertools
 import json
 import logging
-import time
 from pathlib import Path
 from typing import Any
 
 from aiohttp import WSMsgType, web
 
-from remote.core import (
-    DEFAULT_LIMITS,
-    InputCoordinator,
-    KuukiError,
-    LinkSession,
-    Router,
-    SessionClose,
-)
-from remote.core.protocol import V, close_frame, error_frame
+from remote.core.ingress import MultiSourceIngress
 
 log = logging.getLogger("kuuki.agent.ws")
 STATIC_DIR = Path(__file__).with_name("static")
 
 
 class WsPadTransport:
-    def __init__(self, config: Any, router: Router, coordinator: InputCoordinator) -> None:
+    """Optional local HTTP+WS listener feeding `source="ws"` into the ingress."""
+
+    def __init__(
+        self,
+        config: Any,
+        router: Any,
+        coordinator: Any,
+        *,
+        ingress: MultiSourceIngress | None = None,
+    ) -> None:
         self.config = config
         self.router = router
         self.coordinator = coordinator
-        self.limits = dict(DEFAULT_LIMITS)
-        self.sessions: set[LinkSession] = set()
+        self.ingress = ingress or MultiSourceIngress(
+            router,
+            coordinator,
+            token=getattr(config, "token", "") or "",
+            token_required=bool(getattr(config, "token_required", True)),
+        )
+        self.limits = self.ingress.limits
+        if "ws" not in self.ingress.sources:
+            self.ingress.register_source("ws", preferred=False, enabled=False,
+                                         description="保留通道：本地 WebSocket（当前不启用）")
+        self.host = getattr(config, "host", "127.0.0.1")
+        self.port = int(getattr(config, "port", 0) or 0)
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
+        self._seq = itertools.count(1)
 
     def make_app(self) -> web.Application:
         app = web.Application()
@@ -55,98 +71,58 @@ class WsPadTransport:
         return web.FileResponse(path, headers={"Cache-Control": "no-store"})
 
     async def _health(self, request: web.Request) -> web.Response:
-        # Never expose the token or session info on an unauthenticated HTTP route.
         return web.json_response({"ok": True, "service": "kuuki-agent-pad", "protocol": 1})
 
     async def start(self) -> None:
         self._runner = web.AppRunner(self.make_app(), access_log=None)
         await self._runner.setup()
-        self._site = web.TCPSite(self._runner, self.config.host, self.config.port)
+        self._site = web.TCPSite(self._runner, self.host, self.port)
         await self._site.start()
 
     async def stop(self) -> None:
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
+        await self.ingress.close_source("ws")
+
+    def attach_websocket(self, ws: web.WebSocketResponse, remote: str | None = None):
+        """Wrap any prepared aiohttp WebSocket as an ingress `ws` channel."""
+        async def send_frame(frame: dict[str, Any]) -> None:
+            if ws.closed:
+                return
+            await ws.send_str(json.dumps(frame, ensure_ascii=False, separators=(",", ":")))
+
+        async def close_ws() -> None:
+            if not ws.closed:
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+
+        channel = self.ingress.open_channel(
+            "ws",
+            f"ws-{next(self._seq)}",
+            send=send_frame,
+            close=close_ws,
+            meta={"remote": remote or (ws._req.remote if getattr(ws, "_req", None) else None)},
+            link_mode=True,
+            chunked=False,
+        )
+        return channel
 
     async def _websocket(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=None, max_msg_size=2 * 1024 * 1024)
         await ws.prepare(request)
-
-        async def send(frame: dict[str, Any]) -> None:
-            if ws.closed:
-                return
-            text = json.dumps(frame, ensure_ascii=False, separators=(",", ":"))
-            if len(text.encode("utf-8")) > self.limits["max_frame_bytes"]:
-                raise RuntimeError("outgoing frame exceeds max_frame_bytes")
-            await ws.send_str(text)
-
-        session = LinkSession(
-            token=self.config.token or "",
-            token_required=bool(self.config.token_required),
-            router=self.router,
-            coordinator=self.coordinator,
-            send=send,
-        )
-        self.sessions.add(session)
-        close_code, close_reason = 1000, "normal"
-        now = time.monotonic()
-        auth_deadline = now + self.limits["auth_timeout_ms"] / 1000.0
-        last_ping = now
+        channel = self.attach_websocket(ws, request.remote)
         try:
-            while not ws.closed:
-                now = time.monotonic()
-                if not session.authenticated and now >= auth_deadline:
-                    await session.emit(error_frame(None, KuukiError("unauthorized", "auth timeout")))
-                    close_code, close_reason = 1008, "auth timeout"
-                    break
-                if session.authenticated:
-                    if now - last_ping >= self.limits["ping_interval_ms"] / 1000.0:
-                        await session.send_ping()
-                        last_ping = now
-                    if now - session.last_seen > self.limits["idle_timeout_ms"] / 1000.0:
-                        close_code, close_reason = 1001, "idle timeout"
-                        break
-                timeout = 1.0
-                if not session.authenticated:
-                    timeout = max(0.05, min(1.0, auth_deadline - now))
-                try:
-                    msg = await ws.receive(timeout=timeout)
-                except asyncio.TimeoutError:
-                    continue
+            async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
-                    raw = msg.data
-                    if len(raw.encode("utf-8")) > self.limits["max_frame_bytes"]:
-                        await session.emit(error_frame(None, KuukiError("payload_too_large", "frame too large")))
-                        close_code, close_reason = 1009, "frame too large"
-                        break
-                    try:
-                        frame = json.loads(raw)
-                    except Exception:
-                        await session.emit(error_frame(None, KuukiError("protocol_error", "invalid JSON")))
-                        close_code, close_reason = 1002, "invalid JSON"
-                        break
-                    await session.handle_frame(frame)
+                    channel.receive(msg.data)
                 elif msg.type == WSMsgType.BINARY:
-                    await session.emit(error_frame(None, KuukiError("protocol_error", "binary frames unsupported")))
-                    close_code, close_reason = 1002, "binary unsupported"
+                    # Let the classifier reject binary with Link protocol error.
+                    channel.receive(msg.data)
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING, WSMsgType.ERROR):
                     break
-                elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING):
-                    break
-                elif msg.type == WSMsgType.ERROR:
-                    break
-        except SessionClose as sc:
-            close_code, close_reason = sc.code, sc.reason
-        except Exception:
-            log.exception("ws session crashed")
-            close_code, close_reason = 1011, "internal error"
         finally:
-            try:
-                if not ws.closed:
-                    await session.emit(close_frame(close_code, close_reason))
-                    await ws.close(code=close_code, message=close_reason.encode("utf-8")[:120])
-            except Exception:
-                pass
-            await session.close()
-            self.sessions.discard(session)
+            channel.remote_closed()
         return ws

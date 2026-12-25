@@ -1,4 +1,12 @@
 """PeerJS transport for the new controlled-end runtime (outbound only)."""
-from .adapter import FrameChunker, PeerJsPadTransport
+from remote.core.ingress import CHUNK_CHARS, CHUNK_KEY, FrameChunker, encode_frames
 
-__all__ = ["FrameChunker", "PeerJsPadTransport"]
+from .adapter import PeerJsPadTransport
+
+__all__ = [
+    "CHUNK_CHARS",
+    "CHUNK_KEY",
+    "FrameChunker",
+    "PeerJsPadTransport",
+    "encode_frames",
+]

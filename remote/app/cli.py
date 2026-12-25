@@ -19,7 +19,7 @@ from .config import AppConfig
 from remote.transports.peerjs import PeerJsPadTransport
 
 DEFAULT_PEER_PREFIX = "kuuki-mouse"
-PAGE_URL = "https://hana-ame.github.io/kuuki-mouse/"
+PAGE_URL = "https://hana-ame.github.io/kuuki-mouse/v2/"
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 ROOM_LEN = 5
 
@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
             "room": config.room,
             "pair_url": pair_url(config.room, config.token),
             "listening_socket": False,
+            "ingress": transport.ingress.describe(),
         }
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0

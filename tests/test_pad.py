@@ -289,7 +289,7 @@ def test_github_pages_assets_and_pairing_url():
     assert "WebSocket" not in js and "/ws" not in js and "location.host" not in js
     assert (web / "vendor" / "peerjs.min.js").stat().st_size > 50000
     assert pair_url("ABCDE", "tok-1") == f"{PAGE_URL}#/ABCDE?token=tok-1"
-    assert PAGE_URL == "https://hana-ame.github.io/kuuki-mouse/"
+    assert PAGE_URL == "https://hana-ame.github.io/kuuki-mouse/v2/"
     desc = PeerJsPadTransport(
         AppConfig(room="ABCDE", token="x", token_required=True),
         _dummy_router(), _dummy_coordinator(),
@@ -297,6 +297,8 @@ def test_github_pages_assets_and_pairing_url():
     assert desc["transport"] == "peerjs"
     assert desc["listening_socket"] is False
     assert desc["peer_id"] == "kuuki-mouse-ABCDE"
+    assert desc["ingress"]["sources"]["peerjs"]["preferred"] is True
+    assert desc["ingress"]["sources"]["ws"]["enabled"] is False
 
 
 def _dummy_router():
@@ -554,14 +556,17 @@ def test_cancel_protocol_errors_ping_and_binary_ignored():
         finally:
             await h2.stop()
 
-        # binary DataChannel data ignored without crashing
+        # binary DataChannel data is classified as binary and rejected by Link mode
         h3 = await Harness().start()
         try:
             c3 = h3.connect()
             await c3.auth()
             c3.conn.emit(ConnectionEventType.Data, b"\x00\x01")
-            r = await c3.request("system.ping", {"ts": 0, "echo": "still-alive"})
-            assert r == {"ts": 0, "echo": "still-alive"}
+            res = await c3.recv_until(lambda f: f.get("k") == "res")
+            assert res["ok"] is False and res["error"]["code"] == "protocol_error"
+            close = await c3.recv_until(lambda f: f.get("k") == "close")
+            assert close["code"] == 1002
+            assert h3.transport.ingress.classification_counts["binary"] >= 1
             await c3.close()
         finally:
             await h3.stop()

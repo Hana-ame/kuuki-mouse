@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>kuuki-mouse 受控端 · 全新设计功能蓝图</title>
+<style>
+  :root{
+    --bg:#f3f5fa;
+    --card:#ffffff;
+    --ink:#0f172a;
+    --sub:#334155;
+    --muted:#64748b;
+    --line:#e2e8f0;
+    --soft:#f8fafc;
+    --brand:#2563eb;
+    --brand-soft:#eff6ff;
+    --core:#1d4ed8; --core-bg:#eff6ff;
+    --plus:#7c3aed; --plus-bg:#f5f3ff;
+    --opt:#b45309; --opt-bg:#fffbeb;
+    --p0:#dc2626; --p1:#d97706; --p2:#64748b;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.65;-webkit-font-smoothing:antialiased}
+  code{font-family:var(--mono);font-size:.88em;background:#eef2f7;border-radius:5px;padding:1px 5px;color:#1e293b}
+
+  /* ===== HERO ===== */
+  .hero{position:relative;overflow:hidden;background:#08101f;color:#e2e8f0;padding:58px 24px 42px}
+  .hero::before{content:"";position:absolute;inset:0;background:
+    radial-gradient(900px 360px at 12% -10%,rgba(37,99,235,.42),transparent 60%),
+    radial-gradient(700px 320px at 88% 0%,rgba(8,145,178,.38),transparent 60%),
+    linear-gradient(180deg,#08101f 0%,#0b1428 100%);}
+  .hero::after{content:"";position:absolute;inset:0;opacity:.16;background-image:linear-gradient(rgba(148,163,184,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.35) 1px,transparent 1px);background-size:44px 44px;mask-image:linear-gradient(to bottom,rgba(0,0,0,.8),transparent 92%)}
+  .hero-in{position:relative;z-index:1;max-width:1180px;margin:0 auto}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;letter-spacing:.12em;color:#7dd3fc;border:1px solid rgba(125,211,252,.35);background:rgba(8,145,178,.16);padding:5px 11px;border-radius:999px}
+  .eyebrow i{width:6px;height:6px;border-radius:50%;background:#22d3ee;box-shadow:0 0 12px #22d3ee}
+  h1{margin:18px 0 10px;font-size:clamp(30px,4.4vw,48px);line-height:1.16;letter-spacing:-.02em;font-weight:800;color:#f8fafc}
+  h1 span{background:linear-gradient(90deg,#60a5fa,#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p.lead{margin:0;max-width:860px;color:#94a3b8;font-size:15.5px}
+  .hero p.lead code{background:rgba(148,163,184,.18);color:#e2e8f0}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+  .pill{font-family:var(--mono);font-size:12px;color:#cbd5e1;border:1px solid rgba(148,163,184,.28);background:rgba(15,23,42,.6);border-radius:8px;padding:5px 10px}
+  .pill b{color:#e2e8f0;font-weight:600}
+  .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:28px}
+  .stat{background:rgba(15,23,42,.62);border:1px solid rgba(148,163,184,.2);border-radius:14px;padding:14px 16px;backdrop-filter:blur(4px)}
+  .stat .num{font-size:26px;font-weight:800;font-family:var(--mono);color:#f8fafc;letter-spacing:-.03em}
+  .stat .lbl{font-size:12px;color:#94a3b8;margin-top:2px}
+  .stat.blue .num{color:#60a5fa}.stat.purple .num{color:#c4b5fd}.stat.amber .num{color:#fbbf24}.stat.red .num{color:#fca5a5}
+  .hero-progress{margin-top:18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .progress-track{flex:1;min-width:220px;height:8px;border-radius:999px;background:rgba(148,163,184,.22);overflow:hidden}
+  .progress-fill{height:100%;width:0%;background:linear-gradient(90deg,#22d3ee,#60a5fa);border-radius:999px;transition:width .25s ease}
+  .progress-text{font-family:var(--mono);font-size:12.5px;color:#cbd5e1}
+  .mini-btn{font-family:var(--sans);font-size:12px;color:#cbd5e1;background:rgba(15,23,42,.6);border:1px solid rgba(148,163,184,.3);border-radius:8px;padding:5px 10px;cursor:pointer}
+  .mini-btn:hover{border-color:#60a5fa;color:#fff}
+
+  /* ===== NAV ===== */
+  nav.topnav{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.9);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .nav-in{max-width:1180px;margin:0 auto;padding:10px 24px;display:flex;align-items:center;gap:16px;overflow-x:auto}
+  .nav-brand{font-weight:800;font-size:14px;white-space:nowrap;color:#0f172a;display:flex;align-items:center;gap:8px}
+  .nav-brand .dot{width:9px;height:9px;border-radius:3px;background:linear-gradient(135deg,#2563eb,#06b6d4)}
+  .nav-links{display:flex;gap:4px;margin-left:auto}
+  .nav-links a{white-space:nowrap;text-decoration:none;font-size:13px;color:#475569;padding:6px 11px;border-radius:8px}
+  .nav-links a:hover{background:var(--brand-soft);color:var(--brand)}
+
+  main{max-width:1180px;margin:0 auto;padding:28px 24px 60px}
+  section.block{margin:30px 0 44px;scroll-margin-top:64px}
+  .sec-head{display:flex;align-items:flex-end;gap:12px;margin-bottom:14px}
+  .sec-num{font-family:var(--mono);font-size:12px;color:var(--brand);background:var(--brand-soft);border:1px solid #dbeafe;border-radius:7px;padding:2px 8px}
+  .sec-head h2{margin:0;font-size:22px;letter-spacing:-.01em}
+  .sec-head .sub{color:var(--muted);font-size:13px;margin-left:auto;text-align:right}
+
+  .scope-banner{display:flex;gap:12px;align-items:flex-start;background:#fff7ed;border:1px solid #fed7aa;border-radius:14px;padding:14px 16px;margin-bottom:8px}
+  .scope-banner .mark{flex:0 0 auto;font-family:var(--mono);font-size:11.5px;font-weight:700;color:#9a3412;background:#ffedd5;border:1px solid #fdba74;border-radius:7px;padding:2px 8px;margin-top:2px}
+  .scope-banner b{color:#7c2d12}
+  .scope-banner .sb-text{font-size:13.5px;color:#7c2d12}
+  .scope-banner .sb-text code{background:#ffedd5;color:#7c2d12}
+
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+
+  /* ===== ARCH ===== */
+  .arch{display:flex;flex-direction:column;gap:8px}
+  .arch-layer{border-radius:13px;padding:13px 16px;border:1px solid var(--line);background:var(--soft);display:flex;gap:14px;align-items:flex-start}
+  .arch-layer .tag{flex:0 0 98px;font-family:var(--mono);font-size:11.5px;letter-spacing:.04em;color:var(--muted);padding-top:3px}
+  .arch-layer .cols{display:flex;flex-wrap:wrap;gap:7px;flex:1}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;background:#fff;border:1px solid #dbe2ec;border-radius:8px;padding:4px 9px;color:#334155}
+  .chip em{font-style:normal;font-family:var(--mono);font-size:10.5px;color:#94a3b8}
+  .arch-layer.outscope{border-style:dashed;background:#fafafa;border-color:#d4d4d8}
+  .arch-layer.outscope .chip{color:#71717a;background:#f4f4f5;border-color:#e4e4e7}
+  .arch-layer.outscope .tag{color:#a1a1aa}
+  .arch-layer.core{background:linear-gradient(135deg,#eff6ff,#ecfeff);border-color:#bae6fd}
+  .arch-layer.backend{background:#f5f3ff;border-color:#ddd6fe}
+  .arch-arrow{text-align:center;color:#94a3b8;font-size:12px;line-height:1;font-family:var(--mono)}
+  .arch-note{font-size:12px;color:var(--muted);margin-top:9px}
+  .principles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}
+  .principle{display:flex;gap:10px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:11px 13px}
+  .principle .k{font-family:var(--mono);font-size:12px;color:var(--brand);font-weight:700;flex:0 0 auto}
+  .principle b{display:block;font-size:13.5px;margin-bottom:2px}
+  .principle span.note{font-size:12.5px;color:var(--muted)}
+
+  /* ===== BASELINE TABLE ===== */
+  table.cmp{width:100%;border-collapse:collapse;font-size:13.5px}
+  table.cmp th,table.cmp td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  table.cmp th{font-size:12px;color:var(--muted);font-weight:600;background:var(--soft)}
+  table.cmp tr:last-child td{border-bottom:0}
+  .branch{font-family:var(--mono);font-size:12px;font-weight:700}
+  .ok-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:6px}
+  .warn-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f59e0b;margin-right:6px}
+
+  /* ===== DROP LIST ===== */
+  .drop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .drop-item{display:flex;gap:9px;align-items:flex-start;background:#fff;border:1px solid #fecaca;border-left:4px solid #ef4444;border-radius:10px;padding:10px 12px}
+  .drop-item .x{flex:0 0 auto;font-family:var(--mono);font-weight:800;color:#dc2626;font-size:13px;margin-top:1px}
+  .drop-item b{font-size:13.5px;display:block}
+  .drop-item span{font-size:12.5px;color:var(--muted)}
+
+  /* ===== FILTER BAR ===== */
+  .filterbar{position:sticky;top:51px;z-index:40;background:rgba(243,245,250,.92);backdrop-filter:blur(8px);padding:10px 0;margin:18px 0 6px;border-bottom:1px solid var(--line)}
+  .filter-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .search{flex:1;min-width:210px;position:relative}
+  .search input{width:100%;font-family:var(--sans);font-size:13.5px;padding:8px 12px 8px 32px;border:1px solid #d5dce7;border-radius:10px;background:#fff;color:var(--ink);outline:none}
+  .search input:focus{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+  .search::before{content:"⌕";position:absolute;left:11px;top:7px;color:#94a3b8;font-size:17px}
+  .chipbtn{font-family:var(--sans);font-size:12.5px;padding:6px 11px;border-radius:999px;border:1px solid #d5dce7;background:#fff;color:#475569;cursor:pointer;white-space:nowrap}
+  .chipbtn:hover{border-color:#93c5fd;color:var(--brand)}
+  .chipbtn.active{background:#0f172a;color:#fff;border-color:#0f172a}
+  .chipbtn .cnt{font-family:var(--mono);font-size:11px;opacity:.72;margin-left:4px}
+  .divider-v{width:1px;height:22px;background:#d5dce7;margin:0 2px}
+  .filter-note{font-size:12px;color:var(--muted);margin-top:6px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+
+  .group-nav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
+  .group-nav a{text-decoration:none;font-size:12.5px;color:#475569;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 9px}
+  .group-nav a:hover{border-color:#93c5fd;color:var(--brand)}
+
+  /* ===== FEATURE GROUPS ===== */
+  .group{margin:26px 0 30px;scroll-margin-top:112px}
+  .group-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .group-badge{font-family:var(--mono);font-size:11.5px;font-weight:700;color:#fff;border-radius:7px;padding:2px 7px;letter-spacing:.02em}
+  .group-head h3{margin:0;font-size:17px}
+  .group-head .gsub{color:var(--muted);font-size:12.5px}
+  .group-head .gcount{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:#94a3b8}
+  .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .card{position:relative;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:14px 15px 13px;transition:border-color .15s ease,box-shadow .15s ease,opacity .15s ease}
+  .card:hover{border-color:#bfdbfe;box-shadow:0 4px 14px rgba(15,23,42,.05)}
+  .card.checked{border-color:#86efac;background:#fbfffd}
+  .card-top{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+  .fid{font-family:var(--mono);font-size:11px;color:#94a3b8;letter-spacing:.03em}
+  .badge{font-size:11px;font-weight:600;border-radius:5px;padding:1px 6px;white-space:nowrap}
+  .badge.core{color:var(--core);background:var(--core-bg)}
+  .badge.plus{color:var(--plus);background:var(--plus-bg)}
+  .badge.opt{color:var(--opt);background:var(--opt-bg)}
+  .pri{font-family:var(--mono);font-size:10.5px;font-weight:700;margin-left:auto;padding:1px 5px;border-radius:4px;background:#f1f5f9;color:#64748b}
+  .pri.P0{color:var(--p0);background:#fef2f2}
+  .pri.P1{color:var(--p1);background:#fffbeb}
+  .pick{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:#64748b;cursor:pointer;user-select:none;margin-left:8px}
+  .pick input{position:absolute;opacity:0;width:0;height:0}
+  .pick .box{width:15px;height:15px;border-radius:4px;border:1.5px solid #cbd5e1;background:#fff;display:inline-grid;place-items:center;transition:all .12s ease}
+  .pick .box::after{content:"";width:8px;height:4.5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translate(0,-1px);opacity:0}
+  .pick input:checked + .box{background:#16a34a;border-color:#16a34a}
+  .pick input:checked + .box::after{opacity:1}
+  .pick input:focus-visible + .box{box-shadow:0 0 0 3px rgba(22,163,74,.2)}
+  .card h4{margin:0 0 4px;font-size:14.5px;letter-spacing:-.005em}
+  .card .desc{margin:0 0 8px;font-size:13px;color:var(--sub)}
+  .card .meta{display:grid;grid-template-columns:34px 1fr;gap:3px 6px;font-size:12px;border-top:1px dashed #e2e8f0;padding-top:7px}
+  .card .meta .mk{font-family:var(--mono);font-size:10.5px;color:#94a3b8;padding-top:2px}
+  .card .meta .mv{color:#475569}
+  .card .meta .mv.target{color:#1e3a8a}
+  .empty{padding:34px 16px;text-align:center;color:var(--muted);background:#fff;border:1px dashed #cbd5e1;border-radius:14px;font-size:13.5px}
+
+  /* ===== DECISIONS ===== */
+  .decisions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .decision{background:#fff;border:1px solid var(--line);border-radius:13px;padding:14px 15px}
+  .decision .dq{font-size:13.5px;font-weight:700;display:flex;gap:8px;align-items:flex-start}
+  .decision .dq .qn{font-family:var(--mono);font-size:11px;color:var(--brand);background:var(--brand-soft);border-radius:5px;padding:1px 6px;flex:0 0 auto;margin-top:2px}
+  .decision .rec{margin:8px 0 0;font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:7px 9px}
+  .decision .alt{margin:6px 0 0;font-size:12px;color:#64748b}
+
+  /* ===== ROADMAP ===== */
+  .roadmap{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .phase{background:#fff;border:1px solid var(--line);border-radius:13px;padding:14px 15px;position:relative;overflow:hidden}
+  .phase::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,#2563eb,#06b6d4)}
+  .phase .pid{font-family:var(--mono);font-size:11px;color:var(--brand);letter-spacing:.08em}
+  .phase h4{margin:3px 0 7px;font-size:14.5px}
+  .phase ul{margin:0;padding-left:17px;font-size:12.5px;color:var(--sub)}
+  .phase li{margin:3px 0}
+  .phase .gate{margin-top:9px;padding-top:8px;border-top:1px dashed #dbe2ec;font-size:11.5px;color:#475569}
+  .phase .gate b{color:#0f172a}
+
+  /* ===== ACCEPTANCE ===== */
+  .accept{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .acc-item{display:flex;gap:10px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:11px 13px}
+  .acc-item .icon{flex:0 0 22px;height:22px;border-radius:7px;background:#ecfdf5;color:#15803d;display:grid;place-items:center;font-size:13px;font-weight:700}
+  .acc-item b{display:block;font-size:13px}
+  .acc-item span{font-size:12.5px;color:var(--muted)}
+
+  footer{border-top:1px solid var(--line);margin-top:20px;padding-top:18px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  footer code{background:#eef2f7}
+
+  @media (max-width:900px){
+    .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .cards,.principles,.decisions,.accept,.drop-grid{grid-template-columns:1fr}
+    .roadmap{grid-template-columns:1fr}
+    .arch-layer{flex-direction:column;gap:6px}
+    .arch-layer .tag{flex-basis:auto}
+    .sec-head{flex-wrap:wrap}.sec-head .sub{margin-left:0;text-align:left;width:100%}
+    .nav-links{display:none}
+    .filterbar{top:45px}
+  }
+  @media print{
+    .hero{background:#08101f !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    nav.topnav,.filterbar,.group-nav,.pick{display:none !important}
+    body{background:#fff}
+    .card,.panel,.decision,.phase,.acc-item{break-inside:avoid;box-shadow:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- ===== HERO ===== -->
+<header class="hero">
+  <div class="hero-in">
+    <div class="eyebrow"><i></i>GREENFIELD REDESIGN · v3.2 · 2026-12-25</div>
+    <h1>kuuki-mouse <span>受控端全新设计</span></h1>
+    <p class="lead">不背兼容包袱，直接从能力出发重新设计受控端（<code>remote/</code> 服务端）：新的协议、新的分层、新的 op 目录，只保留值得保留的功能，不再迁就旧客户端与旧实现。</p>
+    <div class="hero-meta">
+      <span class="pill">分支 <b>refactor/agent-core</b> @ <b>12b3b72</b></span>
+      <span class="pill">设计口径 <b>全新设计 · 不要求兼容旧版</b></span>
+      <span class="pill">范围 <b>仅受控端 remote/ 服务端</b></span>
+      <span class="pill">模块 <b>screen / mouse / keyboard / clipboard + tools</b></span>
+      <span class="pill">旧分支 <b>feat/cua-integration @ ec421f2</b> 仅作素材参考</span>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="hero-progress">
+      <span class="progress-text" id="progressText">已确认 0 / 0 项</span>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+      <button class="mini-btn" id="resetBtn" type="button">清空勾选</button>
+    </div>
+  </div>
+</header>
+
+<!-- ===== TOP NAV ===== -->
+<nav class="topnav">
+  <div class="nav-in">
+    <div class="nav-brand"><span class="dot"></span>受控端全新设计蓝图</div>
+    <div class="nav-links">
+      <a href="#architecture">目标架构</a>
+      <a href="#baseline">起点参考</a>
+      <a href="#dropped">不继承清单</a>
+      <a href="#features">功能清单</a>
+      <a href="#decisions">待拍板</a>
+      <a href="#roadmap">路线图</a>
+      <a href="#acceptance">验收标准</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+
+<div class="scope-banner">
+  <span class="mark">范围与原则</span>
+  <div class="sb-text">
+    <b>本分支只负责受控端 <code>remote/</code> 服务端，而且按全新设计重写：</b>不保留旧协议、旧 op 名/别名、旧空气鼠标消息、旧 gRPC 30 RPC 契约、旧 WS 帧格式，也不要求旧测试原样全绿。
+    控制端 <code>remote/client.py</code>、<code>remote/ctl.py</code>、<code>remote/_cli_args.py</code>、<code>web/</code>、PartyPad、移动端方案仍不在本分支范围，后续按新协议另写。
+  </div>
+</div>
+
+<!-- ===== 01 目标架构 ===== -->
+<section class="block" id="architecture">
+  <div class="sec-head">
+    <span class="sec-num">01</span>
+    <h2>全新目标架构</h2>
+    <span class="sub">核心原则：协议/schema 驱动，传输服务端只是适配器，四原语模块 + tools 工具模块可插拔</span>
+  </div>
+  <div class="panel">
+    <div class="arch">
+      <div class="arch-layer outscope">
+        <div class="tag">范围外 · 调用方<br>（后续按新协议写）</div>
+        <div class="cols">
+          <span class="chip">新 Web / PartyPad <em>另分支</em></span>
+          <span class="chip">新 CLI / 多机控制端 <em>另分支</em></span>
+          <span class="chip">第三方脚本 / SDK <em>按 schema 生成</em></span>
+        </div>
+      </div>
+      <div class="arch-arrow">▼ 新协议：Schema 定义的 Envelope / 请求 / 事件 / 二进制帧</div>
+      <div class="arch-layer">
+        <div class="tag">受控端 · 传输服务端</div>
+        <div class="cols">
+          <span class="chip">WebSocket Server <em>JSON envelope + 二进制帧</em></span>
+          <span class="chip">PeerJS Server <em>broker + 分块 + ICE/TURN</em></span>
+          <span class="chip">gRPC Server <em>由 schema 生成 · 可选</em></span>
+          <span class="chip">Transport SPI <em>未来新通道</em></span>
+        </div>
+      </div>
+      <div class="arch-arrow">▼ OpRequest / OpResult / Event（统一信封，schema 校验）</div>
+      <div class="arch-layer core">
+        <div class="tag">受控端核心</div>
+        <div class="cols">
+          <span class="chip">Auth / Session</span>
+          <span class="chip">OpCatalog + Schema 校验</span>
+          <span class="chip">Router / Dispatcher</span>
+          <span class="chip">输入协调器</span>
+          <span class="chip">统一错误模型</span>
+          <span class="chip">Capability / 版本协商</span>
+          <span class="chip">启动配置 / doctor</span>
+        </div>
+      </div>
+      <div class="arch-arrow">▼ 五个模块（四原语模块 + tools 工具模块，能力声明 + 依赖注入）</div>
+      <div class="arch-layer backend">
+        <div class="tag">执行模块<br>4 原语 + 1 工具</div>
+        <div class="cols">
+          <span class="chip">screen <em>截屏 · Pillow / 可选 WGC</em></span>
+          <span class="chip">mouse <em>鼠标 · pynput Win32 / 可选 cua</em></span>
+          <span class="chip">keyboard <em>键盘 · pynput Win32 / 可选 cua</em></span>
+          <span class="chip">clipboard <em>剪贴板 · Win32 UTF-16</em></span>
+          <span class="chip">tools <em>OCR / 窗口 / 通知 / 校准 / 视觉 / UIA 无障碍布局</em></span>
+        </div>
+      </div>
+    </div>
+    <div class="arch-note">没有 compat 适配层、没有旧协议分支、没有别名分发表：新受控端只实现一套干净的协议与能力模型。执行层只区分四个原语模块（screen / mouse / keyboard / clipboard）和一个工具模块（tools：窗口 / OCR / 通知 / 校准 / 视觉等复合与辅助能力，依赖前四个模块）。</div>
+
+    <div class="principles">
+      <div class="principle"><span class="k">P1</span><div><b>Op Schema 是唯一事实源</b><span class="note">op 名、参数、返回、流式能力、执行后端依赖只声明一次；校验、describe、文档、gRPC proto 与客户端全部由它生成。</span></div></div>
+      <div class="principle"><span class="k">P2</span><div><b>传输服务端只是适配器</b><span class="note">WS / PeerJS / gRPC 只做「协议帧 ↔ 统一 Envelope」；三条传输共享同一套 Router 与错误映射，不维护第二份 op 表。</span></div></div>
+      <div class="principle"><span class="k">P3</span><div><b>模块边界清晰可替换</b><span class="note">执行层固定为四个原语模块（screen / mouse / keyboard / clipboard）+ 一个 tools 工具模块；Win32 是第一实现，cua / ADB 等作为可选插件按模块能力替换，不默认启用。</span></div></div>
+      <div class="principle"><span class="k">P4</span><div><b>零兼容包袱</b><span class="note">旧 op 名/39 别名、旧空气鼠标协议、旧 gRPC 30 RPC、旧 WS 帧头、旧测试兼容基线全部不继承；全新契约测试重新定义正确性。</span></div></div>
+      <div class="principle"><span class="k">P5</span><div><b>范围边界清晰</b><span class="note">只重构 <code>remote/</code> 受控端服务端；控制端代码不在本分支，新受控端不为旧控制端保留任何旧行为。</span></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 02 起点参考 ===== -->
+<section class="block" id="baseline">
+  <div class="sec-head">
+    <span class="sec-num">02</span>
+    <h2>起点与素材参考（只用于盘点能力，不是约束）</h2>
+    <span class="sub">旧代码、旧测试、旧分支都只是灵感来源，按新设计挑选重写</span>
+  </div>
+  <div class="panel" style="padding:6px 8px">
+    <table class="cmp">
+      <thead><tr><th style="width:22%">来源</th><th style="width:20%">角色</th><th>怎么用</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="branch">refactor/agent-core</span><br><span style="color:var(--muted);font-family:var(--mono);font-size:11.5px">12b3b72 · 当前分支起点</span></td>
+          <td><span class="ok-dot"></span>上一轮拆分产物</td>
+          <td><code>remote/service.py</code> 929 → 133 行门面、<code>ops/*.py</code> 30 个 op、<code>op_registry.py / params.py / errors.py / version.py</code> 已拆出。旧版 30 op / 39 别名 / 3 传输 / 30 gRPC RPC、191 passed 只是旧版规模读数，<b>不作为新设计必须对齐的规格</b>。</td>
+        </tr>
+        <tr>
+          <td><span class="branch">feat/cua-integration</span><br><span style="color:var(--muted);font-family:var(--mono);font-size:11.5px">ec421f2 · 素材库</span></td>
+          <td><span class="warn-dot"></span>按需重写，不直接合并</td>
+          <td>受控端可参考素材：<code>toast.py</code> Win32 ctypes 无焦点角标（不依赖 tkinter）、<code>ocr.py</code> 增强、<code>vision.py</code> 坐标修补、<code>grpc_server.py / ws_server.py / peerjs_server.py / peerjs_client.py / ice.py</code> 修补、<code>__main__.py</code> 惰性 import、<code>proto/</code> + 存根。控制端相关（<code>client.py</code>、<code>ctl.py</code>、<code>_cli_args.py</code>、<code>web/</code>、移动端方案）不属本分支。</td>
+        </tr>
+        <tr>
+          <td><span class="branch">origin/master</span><br><span style="color:var(--muted);font-family:var(--mono);font-size:11.5px">d0cbc66 · 历史全集</span></td>
+          <td><span class="ok-dot"></span>功能与部署素材</td>
+          <td>可参考的能力与部署做法：PeerJS/ICE/TURN、PyInstaller onedir、Inno Setup 安装器三约定、CI 构建、Windows 平台门禁；旧协议与服务端内部结构不沿用。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===== 03 不继承清单 ===== -->
+<section class="block" id="dropped">
+  <div class="sec-head">
+    <span class="sec-num">03</span>
+    <h2>明确不继承 / 不兼容清单</h2>
+    <span class="sub">全新设计是为了摆脱这些包袱；新协议与新契约由后面功能清单定义</span>
+  </div>
+  <div class="drop-grid">
+    <div class="drop-item"><span class="x">✕</span><div><b>旧 op 名与 39 个别名</b><span>不冻结旧名称，不保留 alias 表；新 op 目录按领域重新命名，需要命名规则而不是兼容映射。</span></div></div>
+    <div class="drop-item"><span class="x">✕</span><div><b>旧空气鼠标协议</b><span><code>kuuki/sensor</code> 透传、WS 无 op 的 <code>t/mouse/text/key</code>、<code>scroll delta</code>、<code>key calibrate/recenter</code> 路由全部删除。</span></div></div>
+    <div class="drop-item"><span class="x">✕</span><div><b>旧 gRPC 30 RPC 与 proto 契约</b><span>不再手写 op→RPC 映射，也不冻结旧 RPC 名称/字段；新版 proto 由 schema 生成或改用通用 Invoke。</span></div></div>
+    <div class="drop-item"><span class="x">✕</span><div><b>旧 WS / PeerJS 线格式细节</b><span>旧二进制帧头字段、旧 base64 分块细节可重定；新协议一次设计清楚，不留兼容分支。</span></div></div>
+    <div class="drop-item"><span class="x">✕</span><div><b>旧客户端 / Web / 多机契约</b><span><code>client.py</code>、<code>ctl.py</code>、<code>_cli_args.py</code>、<code>web/</code> 不属本分支，新受控端不为它们保留旧行为；后续另分支按新协议写。</span></div></div>
+    <div class="drop-item"><span class="x">✕</span><div><b>旧测试 191 项作为验收门槛</b><span>旧测试只作行为参考，按新契约重写/裁剪；不再以「旧测试原样全绿」约束新设计。</span></div></div>
+  </div>
+</section>
+
+<!-- ===== 04 功能清单 ===== -->
+<section class="block" id="features">
+  <div class="sec-head">
+    <span class="sec-num">04</span>
+    <h2>全新受控端功能清单 · 可勾选 / 可筛选</h2>
+    <span class="sub">每张卡：旧版有什么（参考）→ 新设计要怎么做；勾选状态保存在本机浏览器</span>
+  </div>
+
+  <div class="filterbar">
+    <div class="filter-row">
+      <div class="search"><input id="searchInput" type="search" placeholder="搜索功能、op 名、文件名…（如 screenshot / gRPC / token / ocr）" autocomplete="off"></div>
+      <button class="chipbtn active" data-status="all" type="button">全部<span class="cnt" id="cnt-all"></span></button>
+      <button class="chipbtn" data-status="core" type="button">核心必做<span class="cnt" id="cnt-core"></span></button>
+      <button class="chipbtn" data-status="plus" type="button">增强<span class="cnt" id="cnt-plus"></span></button>
+      <button class="chipbtn" data-status="opt" type="button">可选<span class="cnt" id="cnt-opt"></span></button>
+      <span class="divider-v"></span>
+      <button class="chipbtn" data-pri="P0" type="button">只看 P0</button>
+      <button class="chipbtn" data-pri="P1" type="button">P1</button>
+      <button class="chipbtn" data-pri="P2" type="button">P2</button>
+    </div>
+    <div class="filter-note">
+      <span id="visibleCount">显示 0 项</span>
+      <span>· 图例：<span class="badge core">核心</span> 新受控端没有它不成立 · <span class="badge plus">增强</span> 重要但可分期 · <span class="badge opt">可选</span> 待拍板或以后再加</span>
+    </div>
+  </div>
+
+  <div class="group-nav" id="groupNav"></div>
+  <div id="featureRoot"></div>
+  <div class="empty" id="emptyState" style="display:none">没有匹配的功能项，换个关键词或清掉筛选条件。</div>
+</section>
+
+<!-- ===== 05 待拍板 ===== -->
+<section class="block" id="decisions">
+  <div class="sec-head">
+    <span class="sec-num">05</span>
+    <h2>开工前需要拍板的设计选择</h2>
+    <span class="sub">控制端接入 / Web / PartyPad 不在本分支；每项都写了默认建议</span>
+  </div>
+  <div class="decisions">
+    <div class="decision">
+      <div class="dq"><span class="qn">D1</span>受控端平台边界：核心跨平台，还是直接 Windows-only？</div>
+      <p class="rec"><b>建议：</b>核心与协议层不写平台判断；第一版只实现 Win32 实现的五个模块，非 Windows 启动给明确错误退出；其他平台以后补模块实现。</p>
+      <p class="alt">备选：入口直接硬编码 Windows-only（最省事，但模块接口失去跨平台价值）。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D2</span>新设计要做哪几条服务端传输？</div>
+      <p class="rec"><b>建议：</b>WS（局域网/调试/主要通道）+ PeerJS（跨网/房间码）为必做；gRPC 由 schema 自动生成作为 P1 可选传输，不手写映射。</p>
+      <p class="alt">备选：只做 WS + PeerJS，砍掉 gRPC；或 WS / gRPC / PeerJS 三条都 P0。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D3</span>新协议长什么样：JSON 控制 + 二进制帧？</div>
+      <p class="rec"><b>建议：</b>统一 Envelope（request/response/event + 统一错误结构），控制面 JSON，画面/大块数据走二进制帧（PeerJS 等 JSON-only 通道自动分块）；schema 明确定义显式 0、null、默认值语义。</p>
+      <p class="alt">备选：控制面也全用二进制（性能略好，但调试与 schema 展示成本上升）。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D4</span>执行模块怎么分；cua-driver / ADB 等外部执行器要不要纳入？</div>
+      <p class="rec"><b>建议：</b>执行层只分四个原语模块 <code>screen</code>（截屏）、<code>mouse</code>、<code>keyboard</code>、<code>clipboard</code>（剪贴板），再加一个 <code>tools</code> 工具模块承载 OCR、查找文字、窗口、通知、校准、视觉、UIA 无障碍布局等辅助/复合能力；Win32 是第一实现，cua 作为 P2 可选插件（桌面 click/drag/scroll 等按 op 白名单路由），不默认启用。</p>
+      <p class="alt">备选：本次完全不做 cua / ADB，只留接口位测试可插拔性。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D5</span><code>remote/</code> 内部代码怎么分层？</div>
+      <p class="rec"><b>建议：</b>在 <code>remote/</code> 内分 <code>core/</code>（schema/session/router/errors）、<code>transports/</code>（ws/peerjs/grpc）、<code>modules/</code>（<code>screen</code> / <code>mouse</code> / <code>keyboard</code> / <code>clipboard</code> 四个原语模块 + <code>tools</code> 工具模块，各自带接口与 win32 实现）、<code>app/</code>（CLI/config/doctor）；<code>python -m remote</code> 作为新入口名保留（只是入口名，不承诺旧参数）。</p>
+      <p class="alt">备选：拆成多个顶层包（边界更硬，但打包和导入路径成本更高）。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 06 路线图 ===== -->
+<section class="block" id="roadmap">
+  <div class="sec-head">
+    <span class="sec-num">06</span>
+    <h2>全新受控端实施顺序</h2>
+    <span class="sub">先定新协议与分层，再逐个域实现；每阶段有可验证 gate</span>
+  </div>
+  <div class="roadmap">
+    <div class="phase">
+      <div class="pid">PHASE 0</div>
+      <h4>需求定稿 &amp; 设计拍板</h4>
+      <ul>
+        <li>在这页勾选确定范围（核心 / 增强 / 可选）</li>
+        <li>拍板 D1–D5：平台、传输组合、协议形态、五模块边界、代码分层</li>
+        <li>从 feat/cua-integration 挑受控端素材（重写，不合并旧结构）</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>清单确认，无悬空决策；新协议 Envelope 与 op 命名规则草案</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PHASE 1</div>
+      <h4>新协议 Schema + 受控端核心</h4>
+      <ul>
+        <li>Envelope / OpSpec / 返回类型 / 错误模型 / schema 校验器</li>
+        <li>OpCatalog、describe、能力探测、协议版本协商</li>
+        <li>Auth / Session、Router、并发调度、输入协调器</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>新增 op 只改 schema + handler；校验/describe/文档自动生成</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PHASE 2</div>
+      <h4>传输服务端适配器</h4>
+      <ul>
+        <li>WS Server：JSON envelope + 二进制帧 + 流式推帧 + 鉴权</li>
+        <li>PeerJS Server：房间码 + 分块重组 + 自定义 broker/ICE/TURN</li>
+        <li>gRPC Server：由 schema 生成（可选）或通用 Invoke</li>
+        <li>Transport SPI 与新增通道示例</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>各传输共享同一 Router；新契约的跨传输语义一致性测试通过</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PHASE 3</div>
+      <h4>五模块：四原语模块 + tools 工具模块</h4>
+      <ul>
+        <li>screen（截屏/多屏/流式帧）、mouse、keyboard、clipboard 四个独立原语模块；keyboard.paste 是组合 clipboard + keyboard 的复合 op</li>
+        <li>tools 工具模块：OCR 与文字交互、窗口与焦点、无焦点角标通知、坐标校准、视觉定位、UIA 无障碍窗口布局（依赖四个原语模块）</li>
+        <li>四原语模块的 Win32 实现重写归位（Pillow / pynput / Win32 剪贴板 / ctypes）</li>
+        <li>统一坐标变换上下文、输入协调器、OCR worker 生命周期</li>
+        <li>可选 cua / ADB 模块插件仅验证 SPI，不默认启用</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>screen / mouse / keyboard / clipboard / tools 五模块契约测试全绿</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PHASE 4</div>
+      <h4>新 CLI、自检、打包与文档</h4>
+      <ul>
+        <li>新 <code>python -m remote</code> 入口、config 文件/环境变量、doctor / selftest JSON</li>
+        <li>PyInstaller onedir（只打受控端）、check_bundle 新模块清单</li>
+        <li>安装器三约定：免管理员、不碰防火墙、自启默认关；CI 构建与 Release</li>
+        <li>新协议文档（由 schema 生成）+ 受控端 README；旧测试按新契约重写</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>exe 构建 + check_bundle PASS + --selftest PASS + 新契约测试全绿</div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 07 验收标准 ===== -->
+<section class="block" id="acceptance">
+  <div class="sec-head">
+    <span class="sec-num">07</span>
+    <h2>全新设计的验收标准</h2>
+    <span class="sub">不再看「旧测试是否全绿」，看新契约是否成立</span>
+  </div>
+  <div class="accept">
+    <div class="acc-item"><div class="icon">✓</div><div><b>Schema 驱动</b><span>新增/修改 op 只改 schema + handler；参数校验、describe、文档与传输映射自动同步，不存在第二份手写 op 表。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>跨传输语义一致</b><span>在落地范围内的传输上，同一 op 的返回结构与副作用一致；显式 0、false、空字符串、null 不被吞掉或改写。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>安全默认</b><span>默认只绑 127.0.0.1；对外暴露必须带 token；未认证请求只允许 auth 并被断开；PeerJS 房间码不作为凭证；敏感操作有审计钩子。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>坐标全链路一致</b><span>帧坐标 → 虚拟桌面坐标由唯一 CoordinateTransform 处理；多屏负坐标、缩放、裁剪、DPI、OCR/找字/校准全部走同一套变换。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>五模块边界</b><span>执行层只保留 screen（截屏）、mouse、keyboard、clipboard 四个独立原语模块 + tools 工具模块（OCR/窗口/通知/校准/视觉）；clipboard 有独立 op 与接口，keyboard.paste 只作为组合 clipboard + keyboard 的高层复合 op；不存在混在一起的 InputBackend。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>输入真实有效</b><span>中文/emoji 走剪贴板粘贴且编码正确；窗口切前台以实测确认结果为准；角标不抢焦点；并发输入经协调器排队不交错。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>错误模型统一</b><span>可预期错误都有稳定 code + message；不存在裸抛异常泄漏；错误到各传输的映射一致且有文档。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>打包产物可跑</b><span>PyInstaller onedir 构建成功、check_bundle 全命中、kuuki-agent.exe 自检 PASS；安装器仍免管理员/UAC、不碰防火墙、自启默认关。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>无障碍布局可降级</b><span>tools 的 UIA 无障碍布局能按限深/限节点/超时返回控件树与屏幕坐标；不可用或树为空时明确返回能力状态，由 screenshot/OCR/视觉兜底，不伪装成功。</span></div></div>
+    <div class="acc-item"><div class="icon">✓</div><div><b>新测试与文档闭环</b><span>新契约测试覆盖 schema/核心/传输/五模块/坐标/OCR/UIA 窗口布局/焦点/打包；协议文档由 schema 生成；不把旧 191 项测试当作验收门槛。</span></div></div>
+  </div>
+  <div class="panel" style="margin-top:12px;background:#fffbeb;border-color:#fde68a">
+    <div style="font-size:13px;color:#78350f"><b>旧版读数仅作参考（不作为新验收指标）：</b>agent-core 上旧测试 191 passed · 1 skipped；旧版 30 op / 39 别名 / 3 传输 / 30 gRPC RPC；旧 exe 自检 3000×2000 PNG 791,770 字节 / 593ms PASS。</div>
+  </div>
+</section>
+
+<footer>
+  <span>kuuki-mouse 受控端全新设计 · 功能蓝图 v3.2 · 4 原语模块 + tools 工具模块 · 生成于 2026-12-25</span>
+  <span>范围：仅 <code>remote/</code> 受控端服务端 · 全新设计，不要求兼容旧版</span>
+</footer>
+
+</main>
+
+<script>
+// ===== 全新受控端功能数据（仅 remote/ 服务端；单一来源：渲染 / 统计 / 筛选都从这里读）=====
+const GROUPS = [
+  {id:'protocol', no:'01', title:'协议与传输', sub:'统一 Envelope / Op Schema / 服务端传输 / 会话', color:'#2563eb'},
+  {id:'screen',   no:'02', title:'屏幕截屏模块（screen）', sub:'抓帧 / 多屏 / 流式画面 / 坐标上下文', color:'#0891b2'},
+  {id:'mouse',    no:'03', title:'鼠标模块（mouse）', sub:'移动 / 点击 / 滚动 / 拖拽 / 并发协调', color:'#0d9488'},
+  {id:'keyboard', no:'04', title:'键盘模块（keyboard）', sub:'文本 / 单键 / 组合键 / 长按 / 粘贴复合op / 预检', color:'#4f46e5'},
+  {id:'clipboard',no:'05', title:'剪贴板模块（clipboard）', sub:'读写原语 / 清空 / 快照与恢复', color:'#db2777'},
+  {id:'tools',    no:'06', title:'工具模块（tools）', sub:'OCR / 文字交互 / 窗口与通知 / 校准 / 视觉定位 / UIA 无障碍布局', color:'#9333ea'},
+  {id:'system',   no:'07', title:'系统能力与自检', sub:'ping / describe / 错误模型 / doctor / 新 CLI', color:'#475569'},
+  {id:'ops',      no:'08', title:'平台、打包与质量', sub:'平台边界 / exe / 安装器 / CI / 新契约测试', color:'#16a34a'},
+  {id:'backend',  no:'09', title:'五模块接口与可选执行器', sub:'4 原语模块 + tools 工具模块 + 可选外部执行器', color:'#7c3aed'}
+];
+
+const STATUS_LABEL = {core:'核心', plus:'增强', opt:'可选'};
+
+const FEATURES = [
+  // ---------- 01 protocol & transport ----------
+  {id:'T01', g:'protocol', s:'core', p:'P0', title:'统一协议 Envelope', desc:'全新定义请求 / 响应 / 事件三种信封：id、op、args、result/error、流式事件；batch 作为一等能力设计，不再依赖顶层 args 平铺。', src:'旧版 WS {id,op,args}（args 可平铺、支持 batch），gRPC 走 protobuf，PeerJS 同构但传输细节分散', tgt:'一套 Envelope 规范 + 编解码器；所有传输与 op handler 只认这一种结构，错误也走统一 Envelope'},
+  {id:'T02', g:'protocol', s:'core', p:'P0', title:'Op Schema 单一事实源', desc:'每个 op 声明名称、参数类型/默认值、返回类型、是否流式、依赖哪个后端能力、支持哪些传输；校验器、describe、文档、gRPC proto 都由它生成。', src:'旧版 ops/*.py 的 OPS 元组只列 op 名/别名/handler；参数校验散在函数体，gRPC 映射手写在 grpc_server', tgt:'新 OpSpec 完整描述契约；注册表只做注册与绑定；新增 op 不再改多处'},
+  {id:'T03', g:'protocol', s:'core', p:'P0', title:'WebSocket 服务端传输', desc:'新协议的主通道：控制面走 JSON Envelope，画面与大块数据走二进制帧；支持请求/响应、服务端事件、流式推帧、鉴权。', src:'旧版 ws_server.py：JSON/二进制帧 + screen.grab/watch/unwatch + 三种 token 传入方式 + 旧空气鼠标消息分支', tgt:'重写为干净的 WS Server Adapter；去掉旧消息分支；连接、订阅、流控与核心 Session 对接'},
+  {id:'T04', g:'protocol', s:'core', p:'P0', title:'PeerJS 服务端传输', desc:'跨网场景：受控端主动连 broker，房间码配对；JSON-only 通道下超大负载（图片等）自动分块重组，支持自定义 broker / ICE / TURN。', src:'旧版 peerjs_server.py（PeerJsChunker ~8KB 分块）+ peerjs_client.py（broker/重试）+ ice.py（过滤 169.254 候选）', tgt:'重写为 PeerJS Server Adapter，分块协议按新设计定义；配置集中在新配置对象，保留自定义 broker/ICE/TURN 能力'},
+  {id:'T05', g:'protocol', s:'plus', p:'P1', title:'gRPC 服务端传输（可选生成）', desc:'如果保留 gRPC：proto 与 RPC 映射全部由 Op Schema 生成，提供强类型接入与服务端流，不再维护第二套手写翻译。', src:'旧版手写 30 个强类型 RPC 映射 + proto/kuuki_remote.proto + 生成存根', tgt:'按新 schema 生成新 proto 与映射（或通用 Invoke）；旧 RPC 名称/字段不再冻结；作为 P1 可选传输'},
+  {id:'T06', g:'protocol', s:'core', p:'P0', title:'鉴权与会话模型', desc:'传输无关的认证握手、会话上下文与权限；默认只监听回环，对外暴露必须认证；未认证连接只允许 auth 并断开。', src:'旧版四种 token 位置（query/Bearer/X-Kuuki-Token/auth op）、--allow-remote 强制 token、unauthorized 断 1008', tgt:'统一 AuthContext + Session 对象；各传输实现同一握手状态机；预留 scope/限流/审计钩子；安全默认重新明确'},
+  {id:'T07', g:'protocol', s:'core', p:'P1', title:'传输配置与启动编排', desc:'通过 CLI / 配置文件 / 环境变量选择开启哪些传输、监听地址与端口；端口冲突、依赖缺失、非法组合在启动阶段明确报错；可选依赖惰性导入。', src:'旧版 __main__.py 的 resolve_transports / transport_conflicts / run_servers 惰性 import；CLI/env 参数散落', tgt:'独立的 AppConfig + 校验器；启动时输出结构化实际生效配置；依赖缺失只影响对应传输'},
+  {id:'T08', g:'protocol', s:'core', p:'P1', title:'会话生命周期、并发与背压', desc:'统一管理连接、订阅、推帧任务、超时与取消；高并发下限制队列与帧率，背压时丢旧帧/降帧率；退出时优雅关闭释放端口与线程。', src:'旧版主要是进程级 asyncio 管理与各 server 自己的 start/close；watch 的背压靠零散逻辑', tgt:'SessionRegistry + 每会话资源配额；统一 FrameSource/订阅管理；超时取消与 graceful shutdown'},
+  {id:'T09', g:'protocol', s:'opt', p:'P2', title:'Transport SPI（扩展新通道）', desc:'定义服务端 TransportAdapter 接口，未来新隧道/自定义网页入口可以只写适配器复用核心，不再复制 op 逻辑。', src:'旧版只有三套各自独立的 server 实现', tgt:'TransportAdapter 接口 + 一个最小示例；控制端 UI 不在此分支'},
+  {id:'T10', g:'protocol', s:'plus', p:'P1', title:'协议版本与能力协商', desc:'握手即交换协议版本与 feature flags；调用方可 describe 查询 op 列表、参数 schema 与后端能力；版本不匹配明确拒绝或降级。', src:'旧版 VERSION="0.1.0" + info.capabilities 字符串列表，无 protocol_version', tgt:'新协议握手带 protocol_version / capabilities / describe；能力来自 schema 与后端探测，不手写清单'},
+
+  // ---------- 02 screen ----------
+  {id:'S01', g:'screen', s:'core', p:'P0', title:'抓帧与编码', desc:'一帧截屏的完整参数：区域、缩放、格式、质量、是否绘制光标；返回帧元数据（origin、宽高、缩放、后端、耗时、字节数）。', src:'旧版 screen.screenshot：format/quality/region/max_width/max_height/scale/allow_upscale/draw_cursor/monitor/all_screens/include_image；ImageGrab 后端', tgt:'screen 模块抓帧接口 + 统一 FrameMeta；参数命名与默认值重新设计；返回结构由 schema 定义'},
+  {id:'S02', g:'screen', s:'core', p:'P0', title:'多屏抓取与虚拟桌面', desc:'按显示器抓单屏，或抓整个虚拟桌面；每帧明确标注自己在虚拟桌面里的原点，供后续坐标换算。', src:'旧版 monitor / all_screens + Capture.origin；多屏负坐标有历史踩坑', tgt:'显示器模型与虚拟桌面坐标统一对象；单屏/全屏抓取共用同一套 origin 计算与测试'},
+  {id:'S03', g:'screen', s:'core', p:'P0', title:'屏幕与显示器枚举', desc:'查询主屏尺寸、显示器列表、各屏边界与工作区、某个屏幕坐标落在哪块屏上。', src:'旧版 screen.size / screen.monitors（Win32 ctypes EnumDisplayMonitors）', tgt:'screen 模块显示器接口返回结构化显示器列表；尺寸与边界命名统一；非 Windows 返回明确 unsupported'},
+  {id:'S04', g:'screen', s:'core', p:'P1', title:'流式推帧', desc:'按目标 fps 推送画面流，可配置格式/质量/最大宽度；所有传输复用同一 FrameSource 与背压策略（降帧率/丢旧帧）。', src:'旧版 WS 的 screen.watch/unwatch 与 gRPC StreamScreenshots 两套实现，--max-fps 服务端上限', tgt:'统一 Stream 对象与背压策略，WS/gRPC/PeerJS 只负责把帧编码进各自协议'},
+  {id:'S07', g:'screen', s:'core', p:'P0', title:'统一坐标变换上下文', desc:'图上任意矩形/点 → 虚拟桌面屏幕坐标的唯一换算入口：缩放 + 裁剪偏移 + 帧 origin + DPI 感知统一处理。', src:'旧版 ocr.to_screen_rect / vision._to_screen + 各 op 自己算 offset（历史上多处漏过）', tgt:'CoordinateTransform 对象贯穿 screen / tools / mouse / keyboard，禁止业务代码自行换算'},
+  {id:'S08', g:'screen', s:'opt', p:'P2', title:'可选高性能截屏后端（WGC / DXGI）', desc:'若推流或高频截屏性能不足，提供 Windows Graphics Capture / DXGI 后端替换 Pillow；接口先定，第一版默认 Pillow。', src:'旧版只有 Pillow ImageGrab 一个后端（曾删掉 mss/ffmpeg 降级链）', tgt:'screen 模块接口与能力声明；高性能后端作为可选实现，不做静默降级'},
+  {id:'S09', g:'screen', s:'plus', p:'P2', title:'性能遥测与基准', desc:'统一记录抓帧/编码/OCR/传输耗时与字节数，提供可重复基准脚本，前后版本可直接对比。', src:'旧版只有帧头/返回值里的零散 duration_ms/bytes；旧自检 3000×2000 PNG 791KB / ~593ms 仅作历史参考', tgt:'新 metrics 字段 + 基准脚本；指标由 screen 模块与传输统一上报'},
+
+  // ---------- 03 mouse ----------
+  {id:'M01', g:'mouse', s:'core', p:'P0', title:'鼠标移动', desc:'绝对定位、相对位移、带 duration 的平滑移动；参数与返回由 schema 定义。', src:'旧版 mouse.position / mouse.move(x,y,duration) / mouse.move_rel(dx,dy,duration)', tgt:'独立 MouseBackend 接口；绝对坐标基于虚拟桌面坐标系；平滑移动可被取消'},
+  {id:'M02', g:'mouse', s:'core', p:'P0', title:'鼠标点击', desc:'左中右按键、单击/多击、间隔、按住时长、可选先移动再点；响应回显实际执行计划（不靠旧字段兼容）。', src:'旧版 mouse.click：button/clicks/interval/hold/x/y/move_duration，返回 positioned_at 等字段', tgt:'新 click 计划对象：校验 → 执行 → 返回实际应用参数；与按文字点击共用同一计划结构'},
+  {id:'M03', g:'mouse', s:'core', p:'P0', title:'按住 / 松开鼠标键', desc:'分离的按下与抬起，用于拖选、长按等需要跨请求保持状态的场景；会话结束/异常时自动释放。', src:'旧版 mouse.down / mouse.up(button)', tgt:'独立 MouseBackend 提供按下/抬起及已按键状态追踪；异常退出兜底释放，避免鼠标卡住'},
+  {id:'M04', g:'mouse', s:'core', p:'P0', title:'滚轮滚动（纵向 / 横向）', desc:'纵向/横向滚动，支持步数、间隔、先移动再滚；滚动总量守恒（步进舍入不丢量）。', src:'旧版 mouse.scroll(dx/dy/delta/steps/interval/x/y) + scroll_h', tgt:'统一 scroll 参数模型（方向、总量、步数、间隔）；新协议去掉旧 delta 兼容分支'},
+  {id:'M05', g:'mouse', s:'core', p:'P0', title:'鼠标拖拽', desc:'支持起点终点拖拽或路径点拖拽，可指定按键与每段时长；中途取消时释放按键并停止。', src:'旧版 mouse.drag：两点或 points/path（数组/"x,y;x,y"），button/duration', tgt:'新拖拽计划：路径解析统一、坐标经 CoordinateTransform；可取消并保证按键释放'},
+  {id:'M06', g:'mouse', s:'core', p:'P1', title:'输入协调器（串行 / 互斥 / 取消）', desc:'并发请求下避免 click / drag / down / scroll 互相穿插造成状态错乱；同会话输入排队，长任务可取消带超时。', src:'旧版 RemoteService.handle 直接调用 controller，无输入级互斥', tgt:'InputCoordinator：按操作粒度排队/组锁；明确 move 与 drag 的边界；异常/断线自动清理按下的键'},
+  {id:'M07', g:'mouse', s:'opt', p:'P2', title:'cua-driver 可选鼠标插件', desc:'cua 强于 UIA 语义与窗口自动化，但无鼠标 down/up 分离、无相对移动事件、overlay 截图可能入镜。', src:'旧版无 cua 后端；此前评估过冲突点', tgt:'仅作为可选 MouseBackend 插件，按 op 白名单路由；默认仍用 Win32 原生 pynput 实现'},
+
+  // ---------- 04 keyboard ----------
+  {id:'K01', g:'keyboard', s:'core', p:'P0', title:'键盘文本输入', desc:'逐字输入与可选字符间隔，用于 ASCII/短文本；响应返回实际输入字符数。中文/emoji 引导使用剪贴板粘贴。', src:'旧版 keyboard.type(text/message, interval) → chars', tgt:'独立 KeyboardBackend 接口；参数与返回重新定义，不再支持旧字段别名'},
+  {id:'K02', g:'keyboard', s:'core', p:'P0', title:'单键操作', desc:'tap / press / release，支持修饰键列表；键名解析集中管理并给出支持表；无旧 key=calibrate/recenter 特殊路由。', src:'旧版 keyboard.key(key, action, modifiers, route_calibrate) + 特殊旧路由', tgt:'统一键名解析器（接收字符/键名/修饰键），能力预检复用同一解析器；去掉旧路由分支'},
+  {id:'K03', g:'keyboard', s:'core', p:'P0', title:'组合键', desc:'一次按下多个键再反序释放，支持 hold_ms；只保留一个清晰的组合键 op（不再同时提供 hotkey/combo 两个等价入口）。', src:'旧版 keyboard.hotkey / keyboard.combo（同实现，combo 回显 op=keyboard.combo）', tgt:'新 keyboard.chord/keys 设计：规范按键顺序、hold_ms 语义与取消；组合键原子执行并释放'},
+  {id:'K04', g:'keyboard', s:'core', p:'P0', title:'单键长按', desc:'按住指定键 ms 毫秒后松开；支持被取消并保证释放。', src:'旧版 keyboard.hold(key, ms/hold_ms/duration)', tgt:'新 hold 参数 schema（key + ms）；与输入协调器配合，异常时释放'},
+  {id:'K05', g:'keyboard', s:'core', p:'P0', title:'剪贴板粘贴输入（复合 op）', desc:'把文本写入剪贴板后发送 Ctrl/Cmd+V；中文、emoji、换行等经剪贴板可靠输入。', src:'旧版 keyboard.paste(text/message)；Windows 上曾修 GBK 乱码，clipboard_tool 探测', tgt:'高层复合 op：ClipboardBackend 写入 + KeyboardBackend 发送 Ctrl/Cmd+V；编码/换行/长文本处理明确，粘贴后可选恢复（见 CB02）'},
+  {id:'K06', g:'keyboard', s:'plus', p:'P1', title:'键位能力预检', desc:'不实际按键，先报告每个键在当前平台是否可发送，以及解析后的规范键名与不支持的键。', src:'旧版 keyboard.check(keys/key) + resolve_key / KeyUnsupported', tgt:'新能力探测 op：复用统一键名解析器；返回结构化逐键结果，便于调用方提示'},
+
+  // ---------- 05 clipboard ----------
+  {id:'CB01', g:'clipboard', s:'core', p:'P0', title:'剪贴板读写原语', desc:'独立 clipboard 模块：读取当前文本、写入文本、清空剪贴板；明确 UTF-16/长文本/失败重试与编码语义，不负责模拟按键。', src:'旧版无独立剪贴板 op；写剪贴板藏在 input.py 的 _set_clipboard_windows / paste_text 里，只做过 clipboard_tool 探测', tgt:'独立 ClipboardBackend：get_text / set_text / clear（及快照原语）；Windows 直接调 Win32 Clipboard API，其他平台明确 unsupported 或换平台实现'},
+  {id:'CB02', g:'clipboard', s:'opt', p:'P2', title:'剪贴板快照 / 保护恢复', desc:'粘贴或自动化前可选保存完整剪贴板内容，结束后恢复；限制大小与失败兜底，不改变默认行为。', src:'旧版 paste_text 写入剪贴板 + Ctrl+V，无恢复', tgt:'clipboard 模块提供 snapshot/restore 原语；keyboard.paste 的 restore_clipboard 参数调用它（默认关）'},
+
+  // ---------- 06 tools ----------
+  {id:'S05', g:'tools', s:'plus', p:'P1', title:'坐标校准闭环（tools）', desc:'移动鼠标到网格靶点 → 截图带光标 → 视觉识别 → 最小二乘拟合图坐标与鼠标坐标关系，报告残差并恢复原位。', src:'旧版 screen.calibrate + calibrate.py：cols/rows/margin/settle/tolerance/max_width/restore、异常点剔除', tgt:'tools 模块校准子能力，调用 screen + mouse + vision；新 calib 文件 schema；报告可读、残差可诊断'},
+  {id:'S06', g:'tools', s:'plus', p:'P1', title:'视觉定位算法集（tools）', desc:'纯 Pillow 实现颜色查找、饱和色块、模板匹配、帧差、网格概览、主色分析、模板保存等，不引入 numpy/OpenCV 重依赖。', src:'旧版 vision.py 8 个函数 + grid_overlay；client locate 侧调用', tgt:'tools 模块视觉算法；供 OCR/校准使用，统一输出图坐标与屏幕坐标'},
+  {id:'O01', g:'tools', s:'core', p:'P1', title:'屏幕 OCR 识别', desc:'识别屏幕文字，返回整段文本、语言、每行以及每词坐标（图坐标 + 屏幕坐标）；无文字时返回空结构而非报错。', src:'旧版 screen.ocr：WinRT Windows.Media.Ocr 经 PowerShell worker；lang/region/monitor/all_screens/include_words', tgt:'tools 模块 OCR 子能力 + 统一 OCR 结果 schema；内部调用 screen 抓帧，坐标经 CoordinateTransform；不可用平台返回明确 unsupported'},
+  {id:'O02', g:'tools', s:'core', p:'P1', title:'按文字查找（find_text）', desc:'查找屏幕上写着某段文字的区域，按阅读顺序返回匹配项中心点；支持包含/正则等匹配、按行或按词、大小写、限制数量；未找到返回空结果。', src:'旧版 screen.find_text：query/text、match、unit(line/word)、case_sensitive、all、limit', tgt:'tools 模块文字匹配引擎 + 明确排序规则；返回结构化匹配项（文本、矩形、中心点、屏幕坐标）；默认行为由 schema 写清'},
+  {id:'O03', g:'tools', s:'plus', p:'P1', title:'按文字点击（click_text）', desc:'同一帧里先找再点，避免找与点之间画面变化；支持选第几个、dry_run 预演、找不到返回明确错误码、回显点击计划。', src:'旧版 screen.click_text：复用 find_text(all=True) + click_plan，dry_run/not_found', tgt:'tools 复合服务：find + mouse click 计划；dry_run 不产生副作用并返回将要点击的位置与参数'},
+  {id:'O04', g:'tools', s:'plus', p:'P1', title:'OCR worker 生命周期与性能', desc:'常驻 worker 需要超时、崩溃自动重启、并发请求排队、语言包探测与耗时观测；首次启动成本与稳态延迟可度量。', src:'旧版 ocr.py 内有 PowerShell worker 与脚本路径；错误 OcrError；首次约 0.4s / 后继约 10ms 级', tgt:'tools 模块内 Worker supervisor（明确进程/线程模型与健康检查）；并发排队与超时；指标接入遥测'},
+  {id:'W01', g:'tools', s:'core', p:'P1', title:'窗口枚举', desc:'按 Z 序列出顶层可见窗口，支持按标题/进程名/pid 过滤、限制数量、是否包含隐藏窗口；默认过滤 cloaked/隐藏窗口。', src:'旧版 window.list(title/process/limit/include_hidden) → window.py ctypes；返回 windows/count', tgt:'tools 模块窗口子能力 + 统一 WindowInfo 结构；过滤语义与排序写明在 schema 与文档'},
+  {id:'W02', g:'tools', s:'core', p:'P1', title:'当前前台窗口', desc:'返回当前前台窗口信息；没有前台（锁屏/桌面）时返回明确的空结构，而不是伪造字段。', src:'旧版 window.foreground()；无前台时 hwnd=0 全零结构', tgt:'tools 模块前台查询：返回可空结构或明确 none 状态；字段命名统一到 WindowInfo'},
+  {id:'W03', g:'tools', s:'core', p:'P1', title:'窗口切前台并确认', desc:'按 hwnd 或标题/进程名 + 序号切前台，等待并实测确认；响应以实测 focused 为准，不谎报成功；附匹配数量。', src:'旧版 window.focus：hwnd/title/process/index/wait；正常→挂输入队列→敲 Alt 三级退让；WindowError', tgt:'tools 模块 focus 实现：明确尝试策略与等待、失败返回稳定错误码、返回实测结果；与新错误模型统一'},
+  {id:'W04', g:'tools', s:'plus', p:'P1', title:'无焦点角标通知', desc:'屏幕四角弹不抢焦点、不进 Alt-Tab 的角标；支持多条堆叠、自动消失、自定义位置/时长/标题详情。', src:'旧版 notify(message/detail/seconds/corner br/tr/tl/bl)；agent-core 还是 tkinter 版；feat/cua-integration 有 Win32 ctypes 自绘版', tgt:'tools 模块通知子能力：纯 Win32 自绘实现（不依赖 tkinter，打包 exe 可用）；参数校验与多通知管理统一'},
+  {id:'W05', g:'tools', s:'core', p:'P1', title:'高 DPI / 多屏窗口坐标一致性', desc:'窗口 rect、截图坐标、鼠标坐标统一在同一虚拟桌面坐标系，避免 Windows 缩放/DPI 导致偏移。', src:'旧版 window.py 返回 rect；此前踩过 3000×2000 vs 1500×1000 的 DPI 问题', tgt:'tools 窗口坐标统一走 screen 的 CoordinateTransform 与 DPI 感知声明；窗口 rect 可直接用于鼠标定位与截屏区域'},
+  {id:'A01', g:'tools', s:'plus', p:'P1', title:'无障碍窗口布局（UIA）', desc:'通过 Windows UI Automation 读取指定窗口的无障碍控件树与每个节点的 BoundingRectangle：control_type / name / automation_id / class_name / rect / is_offscreen / is_enabled / supported_patterns，用于获取语义化窗口布局与控件级定位；不可用或树为空时明确返回能力状态，由截图 + OCR/视觉兜底。', src:'旧版无 UIA 能力；只有 window.list/foreground/focus 的顶层窗口信息与截图 + OCR/视觉', tgt:'tools 模块可选子能力 tools.accessibility.tree（window.layout）：封装 UIAutomationClient（COM），支持 hwnd/标题过滤、max_depth / max_elements / timeout / include_offscreen 上限，坐标经 CoordinateTransform 转虚拟桌面坐标；Chromium/UWP 可能需要触发可访问性，旧式 MSAA 可作兜底；只返回可见有面积节点（默认）'},
+
+  // ---------- 07 system ----------
+  {id:'C01', g:'system', s:'core', p:'P0', title:'ping / info / describe', desc:'基础健康检查、版本、运行时长、主机与显示信息、各传输/后端能力、op describe（含参数与返回 schema）。', src:'旧版 ping / info（hostname/user/cwd/display/clipboard_tool/token_required/capabilities/cursor）', tgt:'新系统 op：info 返回结构化运行时信息；describe 从 Op Schema 自动生成；不手写 capabilities 清单'},
+  {id:'C02', g:'system', s:'core', p:'P0', title:'统一错误模型', desc:'稳定错误 code + message + 可选 details：bad_request / not_found / unauthorized / unsupported / conflict / timeout / internal 等，各传输映射一致。', src:'旧版 RemoteError(code,message)；handle 捕获 ValueError→bad_request、其他→internal，映射散落各传输', tgt:'新错误 taxonomy + 统一异常基类与序列化；禁止裸异常泄漏；WS/gRPC/PeerJS 映射集中定义并测试'},
+  {id:'C03', g:'system', s:'plus', p:'P1', title:'自检与诊断 doctor', desc:'不启动服务即可检查环境、模块能力、屏幕、依赖、端口并抓一帧；可选测输入；PeerJS 可独立自检；输出结构化 JSON。', src:'旧版 --selftest / --selftest-input；python -m remote.peerjs_selftest；wincheck.py', tgt:'统一 doctor 子命令/模块：各项检查返回 pass/fail/detail 与退出码；取代零散脚本；自检逻辑复用五模块能力探测'},
+  {id:'C04', g:'system', s:'core', p:'P1', title:'新受控端 CLI 与配置', desc:'新命令行入口（`python -m remote` 只是入口名）：子命令/参数与配置文件/环境变量统一；支持选择传输、监听与对外暴露、认证、房间码/二维码/页面 URL 提示、帧率上限、日志级别、JSON 输出、版本与自检。', src:'旧版 __main__.py 全套参数：--ws/--grpc/--peerjs/--no-*、--host、--allow-remote、--room、--qr、--page-url、--max-fps、--log-level、--json、--selftest*、--version；非 Windows 退出码 2', tgt:'按新设计重定参数与子命令（不冻结旧参数名），统一 AppConfig；启动打印实际生效配置；错误提示可照做'},
+  {id:'C05', g:'system', s:'opt', p:'P2', title:'权限 scope / 审计日志', desc:'是否按能力拆细权限（看屏 / 输入 / 窗口 / 通知）并记录敏感操作审计日志。', src:'旧版 token 是全权限开关，无 scope 与审计', tgt:'可选 scope 白名单与本地审计日志；默认全权限 token；审计记录结构化、可关闭'},
+
+  // ---------- 08 ops ----------
+  {id:'P01', g:'ops', s:'core', p:'P1', title:'平台边界与能力声明', desc:'核心与协议层不写平台判断；第一版只实现 Win32 实现的五个模块，非 Windows 启动给明确错误与退出码；每个模块声明自己支持的能力。', src:'旧版 __main__.py：SUPPORTED_PLATFORMS=("win32",) + platform_refusal()；能力散落各模块', tgt:'平台差异全部收进 win32 模块实现；核心不 import 平台 API；模块能力声明驱动 describe 与 unsupported 错误'},
+  {id:'P02', g:'ops', s:'core', p:'P1', title:'PyInstaller 打包（kuuki-agent.exe）', desc:'onedir 打包受控端（不包含 client/ctl），hiddenimports 覆盖运行期惰性 import，产物入口行为（--help/--version/自检）明确。', src:'旧版 packaging/kuuki-agent.spec：collect_submodules("remote") + peerjs/webrtc/grpc/platform hiddenimports；build-agent.yml', tgt:'按新分层包路径更新 spec；仍 onedir；新 CLI 入口与自检在打包产物中可运行'},
+  {id:'P03', g:'ops', s:'plus', p:'P2', title:'Windows 安装器', desc:'双击即装的 Inno Setup 安装器；三条产品约定：装用户目录免管理员、不碰防火墙、开机自启默认关。', src:'旧版 packaging/installer.iss：%LOCALAPPDATA%\\Programs、免 UAC、不写 firewall、自启默认关', tgt:'保留三条安装体验约定；按新 exe 名称/路径更新安装脚本与升级卸载逻辑'},
+  {id:'P04', g:'ops', s:'plus', p:'P1', title:'CI 构建与发布产物', desc:'分支推送构建受控端 exe 与安装包为 Artifacts；打 tag 触发 Release 上传产物。', src:'旧版 .github/workflows/build-agent.yml：Artifacts 14 天；git tag 自动建 Release', tgt:'按新入口/项目结构更新工作流；保留 Artifacts/Release 机制与 Windows runner'},
+  {id:'P05', g:'ops', s:'plus', p:'P1', title:'打包完整性检查 check_bundle', desc:'从 PyInstaller 归档检查核心模块、schema、生成代码、惰性导入模块是否真的进包；缺失非零退出。', src:'旧版 packaging/check_bundle.py；agent-core 已把 op_registry / ops.* / params / errors / version 加入必需组', tgt:'按新分层包结构更新必需模块清单与检查组；覆盖 schema 生成产物与 screen/mouse/keyboard/clipboard/tools 五个模块实现'},
+  {id:'P06', g:'ops', s:'core', p:'P1', title:'依赖分层与可选依赖', desc:'基础依赖（Pillow/pynput 等）与传输可选依赖（websockets/grpcio/aiortc/av 等）分层；默认启动不拉起未启用传输的依赖。', src:'旧版 requirements*.txt 四份 + 传输惰性 import + protobuf 版本校验', tgt:'新依赖清单按核心/传输/打包/开发分组；惰性 import 规则明确；核心启动依赖最小化'},
+  {id:'P07', g:'ops', s:'core', p:'P0', title:'新契约测试矩阵', desc:'围绕新协议与能力重写测试：Envelope/校验、schema 生成、核心路由与会话、各传输语义一致、五模块契约与能力、坐标变换、OCR、UIA 窗口布局、窗口/焦点、打包自检。', src:'旧版 test_remote.py 191 passed · 1 skipped（含旧协议/旧客户端/旧别名用例，仅作行为参考）', tgt:'新契约测试成为唯一验收门槛；每个模块跑同一套契约测试；跨传输一致性测试自动覆盖所有已启用的传输'},
+  {id:'P08', g:'ops', s:'plus', p:'P2', title:'新协议文档与受控端 README', desc:'协议与 op 文档尽量由 schema 自动生成；受控端 README 说明能力、配置、五模块接口与新协议；记录旧实现踩坑供新设计避坑。', src:'旧版 remote/README.md、README 受控端章节、docs/knowledge/ 68 条坑与 gen_knowledge_index.py', tgt:'文档与 schema/实现一致：协议参考自动生成，手写部分只保留架构、配置、部署与踩坑；控制端文档留给后续分支'},
+
+  // ---------- 09 backend ----------
+  {id:'B01', g:'backend', s:'core', p:'P0', title:'五模块 SPI（4 原语 + tools）', desc:'screen（截屏）/ mouse / keyboard / clipboard 四个独立原语模块接口，加 tools 工具模块（OCR / 文字交互 / 窗口 / 通知 / 校准 / 视觉 / UIA 无障碍布局）；各自带能力声明与依赖注入，核心只依赖接口，不直接 import Pillow/pynput/ctypes。', src:'旧版 RemoteService(screen=..., controller=...) 隐式依赖方法形状；dummy 用同名类伪造；mouse/keyboard/clipboard 混在 InputController', tgt:'五个清晰模块接口 + ModuleCapabilities + 默认工厂；screen/mouse/keyboard/clipboard 互不合并；tools 依赖四个原语模块，unsupported 错误由能力声明自动产生'},
+  {id:'B02', g:'backend', s:'core', p:'P0', title:'Win32 原生默认实现', desc:'现有屏幕/鼠标/键盘/剪贴板/OCR/窗口/角标/显示器/视觉/校准能力按五模块重写归位，并新增 UIA 无障碍布局子能力，作为第一实现。', src:'旧版 remote/{screen,input,ocr,window,toast,monitor,vision,calibrate}.py 散在包顶层；input.py 同时管鼠标/键盘/剪贴板；无 UIA 实现', tgt:'迁入 modules/{screen,mouse,keyboard,clipboard,tools}/win32/ 并按接口重写；input.py 拆成 mouse + keyboard + clipboard；tools 收窗口/OCR/通知/校准/视觉/UIA；核心不直接触碰 Win32 API'},
+  {id:'B03', g:'backend', s:'opt', p:'P2', title:'cua-driver 可选模块插件', desc:'若接入 cua：需固定 session、--no-overlay、独立 pipe/daemon、与原生输入互斥锁；只覆盖它擅长且模块接口能表达的 op。', src:'旧版无实现；此前评估过与自研受控端的冲突点', tgt:'可选 MouseBackend / KeyboardBackend 等插件（按 op 白名单路由，如 click/drag/scroll/type/press_key/windows）；默认禁用、独立配置、能力声明写清'},
+  {id:'B04', g:'backend', s:'opt', p:'P2', title:'其他平台 / ADB 模块（验证 SPI）', desc:'设计素材：PC 侧经 ADB over WiFi 驱动 Android，仅需 tap/swipe/input/keyevent/screenshot 5 个最小能力。', src:'feat/cua-integration: docs/android-remote-control.md；旧版无实现', tgt:'实现 screen/mouse/keyboard/clipboard 四个原语模块的最小能力即可验证 SPI 可插拔性；不纳入本次 Windows 受控端交付'}
+];
+
+// ===== 状态 =====
+const STORAGE_KEY = 'kuuki-refactor-blueprint-v3-checked';
+let state = {
+  status: 'all',
+  pri: 'all',
+  q: '',
+  checked: new Set()
+};
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+  if (Array.isArray(saved)) state.checked = new Set(saved.filter(x => typeof x === 'string'));
+} catch (e) {}
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function saveChecked() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(state.checked))); } catch (e) {}
+}
+
+function statusCounts() {
+  const c = {all: FEATURES.length, core:0, plus:0, opt:0, p0:0, p1:0, p2:0};
+  FEATURES.forEach(f => { c[f.s]++; c[f.p.toLowerCase()]++; });
+  return c;
+}
+
+function renderStats() {
+  const c = statusCounts();
+  const el = $('#stats');
+  el.innerHTML = [
+    {n: FEATURES.length, l:'项受控端设计点', cls:''},
+    {n: c.core, l:'核心必做', cls:'blue'},
+    {n: c.plus, l:'增强能力', cls:'purple'},
+    {n: c.opt, l:'可选 / 待定', cls:'amber'},
+    {n: c.p0, l:'P0 优先项', cls:'red'}
+  ].map(x => `<div class="stat ${x.cls}"><div class="num">${x.n}</div><div class="lbl">${x.l}</div></div>`).join('');
+
+  ['all','core','plus','opt'].forEach(k => {
+    const el2 = document.getElementById('cnt-' + k);
+    if (el2) el2.textContent = c[k];
+  });
+  updateProgress();
+}
+
+function updateProgress() {
+  const total = FEATURES.length;
+  const done = state.checked.size;
+  $('#progressText').textContent = `已确认 ${done} / ${total} 项`;
+  $('#progressFill').style.width = total ? (done / total * 100).toFixed(1) + '%' : '0%';
+}
+
+function matches(f) {
+  if (state.status !== 'all' && f.s !== state.status) return false;
+  if (state.pri !== 'all' && f.p !== state.pri) return false;
+  if (state.q) {
+    const hay = [f.id, f.title, f.desc, f.src, f.tgt, f.s, f.p, STATUS_LABEL[f.s]].join(' ').toLowerCase();
+    if (!hay.includes(state.q)) return false;
+  }
+  return true;
+}
+
+function renderNav() {
+  const nav = $('#groupNav');
+  nav.innerHTML = GROUPS.map(g => `<a href="#g-${g.id}" data-gid="${g.id}">${g.no} ${esc(g.title)}</a>`).join('');
+}
+
+function renderFeatures() {
+  const root = $('#featureRoot');
+  let html = '';
+  let visible = 0;
+
+  GROUPS.forEach(g => {
+    const items = FEATURES.filter(f => f.g === g.id);
+    const shown = items.filter(matches);
+    visible += shown.length;
+    if (!shown.length) return;
+    html += `<section class="group" id="g-${g.id}">
+      <div class="group-head">
+        <span class="group-badge" style="background:${g.color}">${g.no}</span>
+        <h3>${esc(g.title)}</h3>
+        <span class="gsub">${esc(g.sub)}</span>
+        <span class="gcount">${shown.length}/${items.length}</span>
+      </div>
+      <div class="cards">`;
+    shown.forEach(f => {
+      const checked = state.checked.has(f.id);
+      html += `<article class="card ${checked ? 'checked' : ''}" data-id="${f.id}">
+        <div class="card-top">
+          <span class="fid">${f.id}</span>
+          <span class="badge ${f.s}">${STATUS_LABEL[f.s]}</span>
+          <span class="pri ${f.p}">${f.p}</span>
+          <label class="pick" title="纳入重构范围">
+            <input type="checkbox" data-check="${f.id}" ${checked ? 'checked' : ''}>
+            <span class="box"></span><span>纳入</span>
+          </label>
+        </div>
+        <h4>${esc(f.title)}</h4>
+        <p class="desc">${esc(f.desc)}</p>
+        <div class="meta">
+          <span class="mk">旧版</span><span class="mv">${esc(f.src)}</span>
+          <span class="mk">新设计</span><span class="mv target">${esc(f.tgt)}</span>
+        </div>
+      </article>`;
+    });
+    html += `</div></section>`;
+  });
+
+  root.innerHTML = html;
+  $('#emptyState').style.display = visible ? 'none' : 'block';
+  $('#visibleCount').textContent = `显示 ${visible} 项`;
+
+  $$('input[data-check]', root).forEach(cb => {
+    cb.addEventListener('change', () => {
+      const id = cb.getAttribute('data-check');
+      if (cb.checked) state.checked.add(id); else state.checked.delete(id);
+      const card = cb.closest('.card');
+      if (card) card.classList.toggle('checked', cb.checked);
+      saveChecked();
+      updateProgress();
+    });
+  });
+}
+
+function refresh() {
+  renderFeatures();
+}
+
+// ===== 事件绑定 =====
+$$('.chipbtn[data-status]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    state.status = btn.getAttribute('data-status');
+    $$('.chipbtn[data-status]').forEach(b => b.classList.toggle('active', b === btn));
+    refresh();
+  });
+});
+
+$$('.chipbtn[data-pri]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const v = btn.getAttribute('data-pri');
+    state.pri = (state.pri === v) ? 'all' : v;
+    $$('.chipbtn[data-pri]').forEach(b => b.classList.toggle('active', b.getAttribute('data-pri') === state.pri));
+    refresh();
+  });
+});
+
+$('#searchInput').addEventListener('input', e => {
+  state.q = e.target.value.trim().toLowerCase();
+  refresh();
+});
+
+$('#resetBtn').addEventListener('click', () => {
+  if (!state.checked.size) return;
+  if (!confirm('清空全部「纳入」勾选？')) return;
+  state.checked.clear();
+  saveChecked();
+  updateProgress();
+  refresh();
+});
+
+// ===== 初始化 =====
+renderStats();
+renderNav();
+refresh();
+</script>
+</body>
+</html>

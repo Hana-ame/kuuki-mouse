@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>kuuki-mouse · PeerJS 互联方案（全新设计）</title>
+<style>
+  :root{
+    --bg:#f2f5fa;
+    --card:#ffffff;
+    --ink:#0f172a;
+    --sub:#334155;
+    --muted:#64748b;
+    --line:#e2e8f0;
+    --soft:#f8fafc;
+    --brand:#0e7490;
+    --brand-ink:#155e75;
+    --brand-soft:#ecfeff;
+    --indigo:#4338ca;
+    --indigo-soft:#eef2ff;
+    --green:#15803d; --green-bg:#ecfdf3;
+    --amber:#b45309; --amber-bg:#fffbeb;
+    --red:#b91c1c; --red-bg:#fef2f2;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.7;-webkit-font-smoothing:antialiased}
+  a{color:var(--brand);text-decoration:none}
+  a:hover{text-decoration:underline}
+  :not(pre) > code{font-family:var(--mono);font-size:.87em;background:#e8eef6;color:#1e293b;border-radius:5px;padding:1px 5px}
+
+  /* HERO */
+  .hero{position:relative;overflow:hidden;background:#071421;color:#e2e8f0;padding:56px 24px 40px}
+  .hero::before{content:"";position:absolute;inset:0;background:
+    radial-gradient(900px 360px at 8% -10%,rgba(14,116,144,.55),transparent 62%),
+    radial-gradient(760px 360px at 92% 0%,rgba(67,56,202,.45),transparent 62%),
+    linear-gradient(180deg,#071421 0%,#0b182c 100%);}
+  .hero::after{content:"";position:absolute;inset:0;opacity:.14;background-image:linear-gradient(rgba(148,163,184,.35) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.35) 1px,transparent 1px);background-size:42px 42px;mask-image:linear-gradient(to bottom,rgba(0,0,0,.85),transparent 92%)}
+  .hero-in{position:relative;z-index:1;max-width:1180px;margin:0 auto}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;letter-spacing:.1em;color:#67e8f9;border:1px solid rgba(103,232,249,.35);background:rgba(14,116,144,.22);padding:5px 11px;border-radius:999px}
+  .eyebrow i{width:6px;height:6px;border-radius:50%;background:#22d3ee;box-shadow:0 0 12px #22d3ee}
+  h1{margin:18px 0 10px;font-size:clamp(30px,4.4vw,48px);line-height:1.15;letter-spacing:-.02em;font-weight:800;color:#f8fafc}
+  h1 span{background:linear-gradient(90deg,#67e8f9,#a5b4fc);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p.lead{margin:0;max-width:880px;color:#94a3b8;font-size:15.5px}
+  .hero p.lead code{background:rgba(148,163,184,.18);color:#e2e8f0;padding:1px 5px;border-radius:5px}
+  .hero-meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+  .pill{font-family:var(--mono);font-size:12px;color:#cbd5e1;border:1px solid rgba(148,163,184,.28);background:rgba(15,23,42,.6);border-radius:8px;padding:5px 10px}
+  .pill b{color:#f1f5f9;font-weight:600}
+  .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:26px}
+  .stat{background:rgba(15,23,42,.64);border:1px solid rgba(148,163,184,.2);border-radius:14px;padding:14px 16px;backdrop-filter:blur(4px)}
+  .stat .num{font-size:24px;font-weight:800;font-family:var(--mono);color:#f8fafc;letter-spacing:-.03em;white-space:nowrap}
+  .stat .lbl{font-size:12px;color:#94a3b8;margin-top:3px;line-height:1.45}
+  .stat.cyan .num{color:#67e8f9}.stat.indigo .num{color:#a5b4fc}.stat.amber .num{color:#fcd34d}.stat.green .num{color:#86efac}
+
+  /* NAV */
+  nav.topnav{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .nav-in{max-width:1180px;margin:0 auto;padding:10px 24px;display:flex;align-items:center;gap:16px;overflow-x:auto}
+  .nav-brand{font-weight:800;font-size:14px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+  .nav-brand .dot{width:9px;height:9px;border-radius:3px;background:linear-gradient(135deg,#0891b2,#4f46e5)}
+  .nav-links{display:flex;gap:2px;margin-left:auto}
+  .nav-links a{white-space:nowrap;font-size:12.5px;color:#475569;padding:6px 9px;border-radius:8px;text-decoration:none}
+  .nav-links a:hover{background:var(--brand-soft);color:var(--brand-ink)}
+
+  main{max-width:1180px;margin:0 auto;padding:26px 24px 60px}
+  section.block{margin:26px 0 44px;scroll-margin-top:64px}
+  .sec-head{display:flex;align-items:flex-end;gap:12px;margin-bottom:13px}
+  .sec-num{font-family:var(--mono);font-size:12px;color:var(--brand-ink);background:var(--brand-soft);border:1px solid #a5f3fc;border-radius:7px;padding:2px 8px}
+  .sec-head h2{margin:0;font-size:22px;letter-spacing:-.01em}
+  .sec-head .sub{color:var(--muted);font-size:13px;margin-left:auto;text-align:right}
+
+  .scope-banner{display:flex;gap:12px;align-items:flex-start;background:#ecfeff;border:1px solid #a5f3fc;border-radius:14px;padding:13px 16px;margin-bottom:6px}
+  .scope-banner .mark{flex:0 0 auto;font-family:var(--mono);font-size:11.5px;font-weight:700;color:#155e75;background:#cffafe;border:1px solid #67e8f9;border-radius:7px;padding:2px 8px;margin-top:2px}
+  .scope-banner .sb-text{font-size:13.5px;color:#164e63}
+  .scope-banner .sb-text code{background:#cffafe;color:#155e75}
+
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+  .panel + .panel{margin-top:12px}
+  .callout{border-left:4px solid var(--brand);background:#f0f9ff;border-radius:10px;padding:11px 14px;font-size:13px;color:#0c4a6e;margin-top:12px}
+  .callout.warn{border-left-color:#d97706;background:#fffbeb;color:#78350f}
+  .callout.red{border-left-color:#dc2626;background:#fef2f2;color:#7f1d1d}
+
+  /* diagrams */
+  .topo{display:flex;flex-direction:column;gap:8px}
+  .topo-row{display:grid;grid-template-columns:1fr 1.1fr 1fr;gap:10px;align-items:stretch}
+  .node{border:1px solid var(--line);border-radius:13px;padding:12px 14px;background:var(--soft)}
+  .node.agent{background:linear-gradient(135deg,#eff6ff,#ecfeff);border-color:#bae6fd}
+  .node.broker{background:#f5f3ff;border-color:#ddd6fe}
+  .node.future{border-style:dashed;background:#fafafa;border-color:#d4d4d8}
+  .node .ntag{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;color:var(--muted);margin-bottom:4px}
+  .node h4{margin:0 0 5px;font-size:14px}
+  .node .nlist{font-size:12px;color:#475569;display:flex;flex-wrap:wrap;gap:5px}
+  .node .nlist span{background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:2px 6px;font-family:var(--mono);font-size:11px;color:#334155}
+  .topo-arrows{display:grid;grid-template-columns:1fr 1.1fr 1fr;gap:10px;text-align:center;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+  .topo-arrows .mid{color:var(--brand-ink)}
+
+  /* steps */
+  .flow{display:grid;gap:8px}
+  .step{display:flex;gap:12px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+  .step .no{flex:0 0 28px;height:28px;border-radius:9px;background:var(--brand-soft);color:var(--brand-ink);font-family:var(--mono);font-weight:800;font-size:12.5px;display:grid;place-items:center;border:1px solid #a5f3fc}
+  .step b{font-size:13.5px;display:block;margin-bottom:2px}
+  .step span{font-size:12.5px;color:var(--sub)}
+  .step code{font-size:.9em}
+
+  /* tables */
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+  table.doc{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
+  table.doc th,table.doc td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  table.doc th{font-size:11.5px;color:var(--muted);font-weight:700;background:var(--soft);letter-spacing:.02em;white-space:nowrap}
+  table.doc tr:last-child td{border-bottom:0}
+  table.doc td.mono,table.doc th.mono{font-family:var(--mono);font-size:11.5px}
+  table.doc td code{font-size:11.5px;white-space:nowrap}
+  .tag{display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:700;border-radius:5px;padding:1px 6px;white-space:nowrap}
+  .tag.c2s{background:#ecfeff;color:#155e75}
+  .tag.s2c{background:#eef2ff;color:#3730a3}
+  .tag.both{background:#f1f5f9;color:#475569}
+  .tag.p0{background:#fef2f2;color:#b91c1c}
+  .tag.p1{background:#fffbeb;color:#b45309}
+  .tag.p2{background:#f1f5f9;color:#64748b}
+  .tag.ok{background:var(--green-bg);color:var(--green)}
+  .tag.warn{background:var(--amber-bg);color:var(--amber)}
+  .tag.err{background:var(--red-bg);color:var(--red)}
+
+  /* code */
+  pre{margin:10px 0 0;background:#0b1220;color:#e2e8f0;border-radius:12px;padding:14px 16px;overflow-x:auto;font-family:var(--mono);font-size:12px;line-height:1.65;position:relative;border:1px solid #1e293b}
+  pre code{font-family:inherit;background:none;padding:0;color:inherit;font-size:inherit;white-space:pre}
+  .codeblock{position:relative}
+  .copybtn{position:absolute;top:8px;right:8px;font-family:var(--sans);font-size:11px;color:#cbd5e1;background:rgba(30,41,59,.9);border:1px solid #334155;border-radius:6px;padding:3px 8px;cursor:pointer;z-index:2}
+  .copybtn:hover{color:#fff;border-color:#64748b}
+  .codetitle{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:12px;margin-bottom:-4px}
+  .cmt{color:#94a3b8}
+  .str{color:#86efac}
+  .key{color:#93c5fd}
+
+  /* grids */
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .mini-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .mini-card h4{margin:0 0 4px;font-size:13.5px;display:flex;align-items:center;gap:8px}
+  .mini-card p{margin:0;font-size:12.5px;color:var(--sub)}
+  .mini-card ul{margin:6px 0 0;padding-left:17px;font-size:12.5px;color:var(--sub)}
+  .mini-card li{margin:3px 0}
+  .src-list{list-style:none;padding:0;margin:10px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 18px;font-size:12px;color:var(--sub)}
+  .src-list li{line-height:1.55}
+  .src-list a{word-break:break-all}
+  .mini-card .badge{font-family:var(--mono);font-size:10.5px;font-weight:700;border-radius:5px;padding:1px 6px}
+  .badge.do{background:var(--green-bg);color:var(--green)}
+  .badge.dont{background:var(--red-bg);color:var(--red)}
+
+  .decision{background:#fff;border:1px solid var(--line);border-radius:13px;padding:13px 15px}
+  .decision .dq{font-size:13.5px;font-weight:700;display:flex;gap:8px;align-items:flex-start}
+  .decision .qn{font-family:var(--mono);font-size:11px;color:var(--brand-ink);background:var(--brand-soft);border:1px solid #a5f3fc;border-radius:5px;padding:1px 6px;flex:0 0 auto;margin-top:2px}
+  .decision .rec{margin:8px 0 0;font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:7px 9px}
+  .decision .alt{margin:6px 0 0;font-size:12px;color:var(--muted)}
+
+  .phases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .phase{background:#fff;border:1px solid var(--line);border-radius:13px;padding:13px 14px;position:relative;overflow:hidden}
+  .phase::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,#0891b2,#4f46e5)}
+  .phase .pid{font-family:var(--mono);font-size:10.5px;color:var(--brand-ink);letter-spacing:.08em}
+  .phase h4{margin:3px 0 6px;font-size:13.5px}
+  .phase ul{margin:0;padding-left:16px;font-size:12px;color:var(--sub)}
+  .phase li{margin:3px 0}
+  .phase .gate{margin-top:8px;padding-top:7px;border-top:1px dashed #dbe2ec;font-size:11.5px;color:#475569}
+
+  .accept{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .acc{display:flex;gap:10px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+  .acc .ic{flex:0 0 22px;height:22px;border-radius:7px;background:var(--green-bg);color:var(--green);display:grid;place-items:center;font-size:13px;font-weight:800}
+  .acc b{display:block;font-size:13px}
+  .acc span{font-size:12.5px;color:var(--muted)}
+
+  /* module-to-channel gantt */
+  .gantt-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:#fff}
+  .gantt{min-width:1080px;padding:12px 14px 14px}
+  .g-row{display:grid;grid-template-columns:172px minmax(0,1fr);gap:10px;align-items:stretch}
+  .g-row + .g-row{margin-top:6px}
+  .g-label{display:flex;flex-direction:column;justify-content:center;gap:1px;font-size:12.5px;font-weight:700;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:5px 9px;line-height:1.35}
+  .g-label small{font-family:var(--mono);font-size:10px;font-weight:500;color:var(--muted);letter-spacing:.02em}
+  .g-track{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:3px;position:relative;min-height:50px;border-radius:8px;padding:0;align-items:stretch;background:repeating-linear-gradient(to right,transparent,transparent calc((100% - 39px) / 14),#eef2f7 calc((100% - 39px) / 14),#eef2f7 calc((100% - 39px) / 14 + 1px))}
+  .g-head .g-track{min-height:24px;background:transparent}
+  .g-axis span{grid-row:1;background:#f8fafc;border:1px solid var(--line);border-radius:5px;text-align:center;font-family:var(--mono);font-size:10px;line-height:1.2;color:var(--muted);padding:4px 1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .g-bar{grid-row:1;margin:5px 1px;border:1px solid;border-radius:7px;padding:4px 6px;font-size:10.8px;line-height:1.3;overflow:hidden;display:flex;align-items:center;min-width:0}
+  .g-bar.b-broker{background:#f3e8ff;border-color:#d8b4fe;color:#6b21a8}
+  .g-bar.b-control{background:#ecfeff;border-color:#67e8f9;color:#155e75}
+  .g-bar.b-screen{background:#dbeafe;border-color:#93c5fd;color:#1e40af}
+  .g-bar.b-mouse{background:#ccfbf1;border-color:#5eead4;color:#115e59}
+  .g-bar.b-keyboard{background:#e0e7ff;border-color:#a5b4fc;color:#3730a3}
+  .g-bar.b-clipboard{background:#fce7f3;border-color:#f9a8d4;color:#9d174d}
+  .g-bar.b-tools{background:#f3e8ff;border-color:#d8b4fe;color:#6b21a8}
+  .gantt-key{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;font-size:11.5px;color:var(--sub)}
+  .gantt-key span{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 8px}
+  .gantt-key i{width:10px;height:10px;border:1px solid;border-radius:3px;display:inline-block}
+
+  footer{border-top:1px solid var(--line);margin-top:20px;padding-top:18px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+
+  @media (max-width:980px){
+    .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .topo-row,.topo-arrows{grid-template-columns:1fr}
+    .topo-arrows span:nth-child(2){display:none}
+    .grid2,.grid3,.accept{grid-template-columns:1fr}
+    .src-list{grid-template-columns:1fr}
+    .phases{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .sec-head{flex-wrap:wrap}.sec-head .sub{margin-left:0;text-align:left;width:100%}
+    .nav-links{display:none}
+  }
+  @media (max-width:560px){
+    .phases{grid-template-columns:1fr}
+    main{padding:20px 14px 50px}
+    .hero{padding:44px 16px 34px}
+  }
+  @media print{
+    .hero{background:#071421 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    nav.topnav,.copybtn{display:none !important}
+    body{background:#fff}
+    .panel,.mini-card,.decision,.phase,.acc,pre{break-inside:avoid;box-shadow:none}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-in">
+    <div class="eyebrow"><i></i>PEERJS INTERCONNECT · GREENFIELD DESIGN v3.1 · 含 KCP 追加试验 · 2026-12-25</div>
+    <h1>PeerJS <span>互联方案</span></h1>
+    <p class="lead">受控端不开放任何入站端口、不需要公网 IP / 域名 / 证书：受控端主动向 PeerJS broker 注册房间身份，调用方经 broker 换取 WebRTC DataChannel，再用全新设计的 <code>PeerJS Link v1</code> 跑请求、事件流与大负载分块。<b>v2 先调研 WebRTC DataChannel、HTTP/2、QUIC、SSH、MQTT 5、WebSocket、gRPC、JSON-RPC 2.0 等成熟协议，再把协商、两级流控、背压、取消、优雅关闭与错误模型落进设计。v3 追加「内置 KCP」可行性试验：核对 PeerJS 源码并用官方 ikcp 做 192,457 B 封装链路仿真，结论是 KCP 只能作为可选 <code>kcp/1</code> 隧道、且仅在不可靠无序 DataChannel 上有意义；默认链路仍走 v2 的 <code>link/1</code>。</b>全新设计，不继承旧协议与旧客户端行为。</p>
+    <div class="hero-meta">
+      <span class="pill">范围 <b>仅受控端 remote/ PeerJS 服务端</b>（调用方契约另分支实现）</span>
+      <span class="pill">设计口径 <b>全新设计 · 不要求兼容旧版</b></span>
+      <span class="pill">依据 <b>公开规范 + 旧实现踩坑</b></span>
+      <span class="pill">旧实现参考 <b>remote/peerjs_server.py @ 12b3b72</b></span>
+      <span class="pill">状态 <b>设计方案 v3.1 · 含 KCP 追加试验与模块信道时序 · 待拍板 D1–D7 后实施</b></span>
+    </div>
+    <div class="stats">
+      <div class="stat cyan"><div class="num">0</div><div class="lbl">入站端口 · 无需公网 IP / 端口转发</div></div>
+      <div class="stat indigo"><div class="num">8 位</div><div class="lbl">房间码（31 字符表，31<sup>8</sup> ≈ 8.5×10<sup>11</sup>）</div></div>
+      <div class="stat"><div class="num">16 KiB</div><div class="lbl">单帧上限（协商，不硬编码 64 KiB）</div></div>
+      <div class="stat amber"><div class="num">8K / 256K</div><div class="lbl">单块 UTF-8 字节 / 单连接在途上限（两级窗口）</div></div>
+      <div class="stat green"><div class="num">24 MiB</div><div class="lbl">单条逻辑消息（含 base64 大图）上限</div></div>
+    </div>
+  </div>
+</header>
+
+<nav class="topnav">
+  <div class="nav-in">
+    <div class="nav-brand"><span class="dot"></span>PeerJS 互联方案</div>
+    <div class="nav-links">
+      <a href="#goals">定位与边界</a>
+      <a href="#protocols">协议借鉴</a>
+      <a href="#topology">拓扑与流程</a>
+      <a href="#protocol">Link v1 协议</a>
+      <a href="#chunking">分块与流控</a>
+      <a href="#pairing">配对与安全</a>
+      <a href="#broker">Broker 与 ICE</a>
+      <a href="#failures">故障矩阵</a>
+      <a href="#modules">代码落位</a>
+      <a href="#testing">测试与验收</a>
+      <a href="#carriers">模块信道图</a>
+      <a href="#kcp">KCP 试验</a>
+      <a href="#decisions">待拍板</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+
+<div class="scope-banner">
+  <span class="mark">范围与前提</span>
+  <div class="sb-text">
+    <b>本分支只实现受控端 <code>remote/transports/peerjs/</code> 这一侧</b>；控制端（Web 页面 / CLI / SDK）不在本分支，本页只定义它与受控端之间的互联契约，后续另分支按此契约实现。
+    方案按「全新设计」写：<b>不兼容旧的 <code>kuuki-mouse-XXXXX</code> 5 位房号、旧 <code>{_chunk: head/data/end}</code> 分块格式、旧 <code>kuuki/sensor</code> 老协议路由、旧 30 op / 39 别名与旧测试基线</b>。
+    本版 v2 是<b>先查成熟协议再定稿</b>的结果：修正了调用端 <code>reliable:true</code> 默认坑、把分块从“码点”改为“UTF-8 字节 + 整帧预算”、补上两级流控 / 浏览器背压 / deadline 与取消传播 / <code>goaway</code> 停机 / 标准错误号与关闭码。
+    v3 追加<b>内置 KCP 可行性试验</b>（见 <a href="#kcp" style="color:var(--brand)">§11</a> 与 D7）：不改默认 <code>link/1</code> 协议，只定义可选 <code>kcp/1</code> carrier profile 的接入边界、PeerJS 源码限制与实测读数。
+  </div>
+</div>
+
+<!-- ===== 01 定位与边界 ===== -->
+<section class="block" id="goals">
+  <div class="sec-head">
+    <span class="sec-num">01</span>
+    <h2>定位与边界</h2>
+    <span class="sub">解决的问题、明确不做的事、本分支与调用方的分工</span>
+  </div>
+  <div class="panel">
+    <div class="grid3">
+      <div class="mini-card">
+        <h4><span class="badge do">要</span>零入站连接</h4>
+        <p>受控端只做出站连接：注册 broker + 建立 WebRTC DataChannel。家庭/公司 NAT、无公网 IP、无域名、无证书、无端口转发都能被控。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">要</span>开箱即用 + 可自建</h4>
+        <p>默认用公开 PeerJS broker（<code>0.peerjs.com:443</code>，WSS）与房间码配对；broker、STUN、TURN 全部可配置/自建，不把基础设施写死。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">要</span>干净的新协议</h4>
+        <p>统一 <code>PeerJS Link v1</code>：JSON 控制面 + 显式分块 + 应用层窗口流控 + 明确错误模型，不再把旧协议塞进 PeerJS 分支。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge dont">不做</span>不背旧兼容</h4>
+        <p>不保留旧的 5 位房号、<code>kuuki-mouse-</code> 前缀、旧分块字段、无 op 的 <code>t/mouse/text/key</code> 老消息与自动路由。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge dont">不做</span>不在本分支做调用端</h4>
+        <p>浏览器 PeerJS JS 页面、CLI、多机控制端、SDK 不在本分支；本页给出它们必须遵守的 Line v1 契约与配对信息格式。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge dont">不做</span>不以 PeerJS 替代所有传输</h4>
+        <p>PeerJS 负责跨网互联；同机/局域网 WS 与服务端 gRPC 仍是受控端其它传输适配器，三者共享同一核心 Router 与统一错误模型。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 02 成熟协议借鉴 ===== -->
+<section class="block" id="protocols">
+  <div class="sec-head">
+    <span class="sec-num">02</span>
+    <h2>先看成熟协议：借机制，不照搬复杂度</h2>
+    <span class="sub">2026-12-25 查公开规范与 PeerJS / WebRTC 文档后，对 v1 初稿做的系统性修订</span>
+  </div>
+  <div class="panel">
+    <p style="margin:0;font-size:13px;color:var(--sub)">初稿主要从旧实现推导，容易把旧限制当成设计前提。v2 对照 <b>WebRTC DataChannel、PeerJS、HTTP/2、QUIC、SSH、MQTT 5、WebSocket、gRPC、JSON-RPC 2.0</b> 的成熟做法，只抽取与应用层契约直接相关的机制：<b>能力协商、两级流控、背压、deadline / 取消、优雅关闭、关闭码、稳定错误模型</b>。表中每条都能在下面章节找到落点。</p>
+
+    <div class="table-wrap" style="margin-top:12px">
+      <table class="doc">
+        <thead><tr><th style="width:17%">规范 / 协议</th><th style="width:38%">成熟机制（原文要点）</th><th>本方案的落点（不是照搬）</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>WebRTC DataChannel</b><br><span class="mono">MDN / RFC 8841 / RFC 8260</span></td>
+            <td>单消息上限看 SDP 协商：<code>max-message-size</code> 缺省按 64 KiB、<code>pc.sctp.maxMessageSize</code> 才是实际值，不能硬编码；没有 RFC 8260 消息交错时，大消息会造成同一 SCTP 关联上的队头阻塞；<code>send()</code> 只是入队，<code>bufferedAmount</code> 只算浏览器队列，不等于送达；<code>bufferedamountlow</code> 用来恢复发送。</td>
+            <td><b>帧上限协商</b>（默认保守 16 KiB，取双方声明值与本地上限的较小值）；<b>按整帧 UTF-8 字节分块</b>；控制帧优先 + 块级轮转；应用层 ACK 才是送达/流控依据。浏览器调用端用 <code>bufferedAmount / bufferedAmountLowThreshold / bufferedamountlow</code>，并监听 <code>close / error</code> 防止等待挂死。</td>
+          </tr>
+          <tr>
+            <td><b>PeerJS</b><br><span class="mono">Peer / DataConnection API、PeerServer 文档</span></td>
+            <td><code>peer.connect(id, options)</code> 的 <code>serialization</code> 默认 <b>binary</b>、<code>reliable</code> 默认 <b>false</b>；官方明确不建议把 Peer ID 当身份，身份信息应放 <code>metadata</code>；broker 只做信令，对称 NAT 仍需 TURN；broker 的信令心跳默认 5 s，自建 PeerServer 的 <code>alive_timeout</code> 默认 60 s。</td>
+            <td>调用端契约强制 <code>serialization:"json"</code> + <code>reliable:true</code> + <code>label:"kuuki-link/1"</code>；<code>Peer ID</code> 只做寻址，<code>metadata</code> 只放非敏感版本号，<b>token 只在 DTLS DataChannel 内的首条 auth 发送</b>；区分 broker 信令心跳（PeerJS 库管）与 Link 心跳（应用层）。</td>
+          </tr>
+          <tr>
+            <td><b>HTTP/2</b><br><span class="mono">RFC 9113</span></td>
+            <td>流控分<b>单流</b>与<b>整连接</b>两级；连接建立时用 <code>SETTINGS</code> 协商参数，默认帧上限 16,384 字节（可更大）；<code>GOAWAY</code> 做优雅下线；流控只约束 DATA，PING / 控制帧不受窗口阻塞。</td>
+            <td><b>两级窗口</b>：单传输 <code>window_chunks=8</code> 块、整连接 <code>conn_window_bytes=256 KiB</code>；<code>auth</code> 协商整帧/块/窗口限额；所有帧 ≤ <code>max_frame_bytes</code>；<code>ack / cancel / ping / pong / goaway</code> 控制帧优先；新增 <code>goaway</code> 排空已受理请求后再关闭。</td>
+          </tr>
+          <tr>
+            <td><b>QUIC</b><br><span class="mono">RFC 9000</span></td>
+            <td>限额 credit 的两级流控（stream + connection）；<code>MAX_STREAMS</code> 控并发流数量；idle timeout 取双端较小值；每条流可独立重置/取消；支持连接迁移与 0-RTT，但都依赖传输层状态。</td>
+            <td>两级字节/块窗口 + <code>max_inflight_requests=32</code> / <code>max_pending_assemblies=4</code> 控并发；<code>idle_timeout_ms</code> 以服务端协商值为准；<code>deadline_ms / cancel</code> 独立取消；<b>v1 明确不做连接迁移与跨重连恢复</b>（新连接重新认证，见下条）。</td>
+          </tr>
+          <tr>
+            <td><b>SSH 连接层</b><br><span class="mono">RFC 4254 §5.2</span></td>
+            <td>每个通道每个方向有字节窗口；<code>SSH_MSG_CHANNEL_WINDOW_ADJUST</code> 补窗口；单包大小取“通道最大包”与“当前窗口”的较小值；窗口为 0 时发送方必须停写，写满时必须同时读取避免双向死锁。</td>
+            <td>发送前同时检查<b>单传输窗口</b>与<b>整连接窗口</b>；接收方消费（重组/交付）后通过 <code>chunk.ack</code> 推进 credit；发送调度不阻塞读/ACK 路径；<code>d</code> 大小与整帧大小双重约束。</td>
+          </tr>
+          <tr>
+            <td><b>MQTT 5.0</b><br><span class="mono">OASIS Standard</span></td>
+            <td>CONNECT / CONNACK 协商参数，服务端可返回 <b>Server Keep Alive</b> 覆盖客户端提议值；服务端 1.5× Keep Alive 内没收到任何包即断开；<b>Receive Maximum</b> 限制并发处理数；<b>Maximum Packet Size</b> 声明可接收单包上限；Clean Start + Session Expiry 把“连接”与“会话状态”分开。</td>
+            <td><code>auth</code> 携带客户端上限，<code>res</code> 返回服务端协商后的 <code>keepalive_ms / idle_timeout_ms / max_frame_bytes</code> 等，调用端必须采用服务端值；空闲 15 s ping、服务端 45 s 无有效帧断开；单包/并发上限显式声明；<b>v1 等价 Clean Start=1 + Session Expiry=0</b>，断线即清会话。</td>
+          </tr>
+          <tr>
+            <td><b>WebSocket</b><br><span class="mono">RFC 6455 / IANA registry</span></td>
+            <td>Ping / Pong 控制帧原样回传 payload；关闭握手带两字节状态码 + 短 reason；<code>1000</code> 正常、<code>1001</code> going away、<code>1002</code> 协议错、<code>1008</code> 策略拒绝、<code>1009</code> 消息过大、<code>1011</code> 内部错，IANA 另登记 <code>1012</code> 服务重启、<code>1013</code> 稍后重试；未收到 Close 就断开视为异常关闭（1006 语义）。</td>
+            <td><code>ping/pong</code> 原样带回 <code>ts</code>；关闭前尽量发 <code>close {code, reason}</code>，直接采用上列关闭码子集；服务重启发 <code>goaway</code>（1012）或 1001，过载用 1013；传输层直接断开时调用端按异常关闭（1006 语义）清理 pending。</td>
+          </tr>
+          <tr>
+            <td><b>gRPC + JSON-RPC 2.0</b><br><span class="mono">gRPC status codes / JSON-RPC spec</span></td>
+            <td>gRPC 有统一数字状态码（<code>0 OK</code>、<code>1 CANCELLED</code>、<code>3 INVALID_ARGUMENT</code>、<code>4 DEADLINE_EXCEEDED</code>、<code>5 NOT_FOUND</code>、<code>8 RESOURCE_EXHAUSTED</code>、<code>12 UNIMPLEMENTED</code>、<code>13 INTERNAL</code>、<code>14 UNAVAILABLE</code>、<code>15 DATA_LOSS</code>、<code>16 UNAUTHENTICATED</code>）；deadline 是随调用传播的剩余预算，超时后取消服务端处理；重试只对策略允许的状态码、加指数退避与抖动，已提交的调用不重试。JSON-RPC 2.0：<code>result</code> 与 <code>error</code> 互斥、<code>id</code> 原样回、error 为 <code>code/message/data</code>、batch 各项独立且按 id 关联（响应可乱序）。</td>
+            <td>错误对象采用 <code>{code 字符串, num gRPC 风格数字, message, retryable, details?}</code>；<code>req.deadline_ms</code> 是剩余预算，服务端换算绝对截止时间并向下传取消；<code>cancel</code> 停止 handler 并释放按键；batch 每项带 <code>bid</code>，单项失败不拖垮整批，响应按 <code>bid</code> 关联；<b>非幂等输入操作默认不自动重试</b>，重试只依据服务端 <code>retryable:true</code> 并加抖动退避。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="sec-head" style="margin-bottom:8px">
+      <span class="sec-num">v2</span>
+      <h2 style="font-size:17px">据此对初稿做的 6 处关键修订</h2>
+      <span class="sub">每一条都改变了实现参数或调用端契约，不只是加引用</span>
+    </div>
+    <div class="grid2">
+      <div class="mini-card">
+        <h4><span class="badge do">修订 01</span>调用端参数默认值坑</h4>
+        <p>PeerJS 官方 API：<code>serialization</code> 默认 binary、<code>reliable</code> 默认 <b>false</b>。契约从“只写 <code>serialization:"json"</code>”改为同时强制 <code>reliable:true</code>，并加 <code>label:"kuuki-link/1"</code>；<code>metadata</code> 只带 <code>{v:1}</code> 等非敏感标签，token 绝不放进去。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">修订 02</span>分块从“码点”改“字节 + 整帧预算”</h4>
+        <p>原“8K 码点”在 CJK 下可能到 32 KiB，撞上 16 KiB 跨浏览器上限。改为 <code>max_frame_bytes=16384</code>（协商）、<code>chunk_threshold_bytes=8192</code>、<code>chunk_bytes=8192</code> 原始 UTF-8 字节；每块发送前按整帧序列化长度复校，超限就缩短该块。块头记录总字节数。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">修订 03</span>两级流控 + 应用层 ACK</h4>
+        <p>借用 HTTP/2 / QUIC / SSH：单传输窗口 <code>8 块</code>（约 64 KiB），整连接窗口 <code>256 KiB</code>；每累计 <code>4 块</code>回一次累计 <code>chunk.ack.upto</code>。控制帧（<code>ack/cancel/ping/pong/goaway</code>）优先，多个 <code>cid</code> 的块轮转，不把一条大消息连续灌满连接。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">修订 04</span>把背压写到调用端和受控端两侧</h4>
+        <p>浏览器调用端：发块前看 <code>bufferedAmount</code>，高水位停发，等 <code>bufferedamountlow</code> 恢复，但等待必须同时监听 <code>close/error</code> 防止永远挂起。受控端 Python fork 不暴露该属性：靠应用层 ACK + 有界队列；fork 若静默丢块，ACK 不推进会触发超时并清理整组，<b>绝不半截交付</b>。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">修订 05</span>能力协商、心跳与优雅关闭</h4>
+        <p><code>auth</code> / <code>res</code> 协商帧上限、块/窗口、心跳与空闲时间；调用端必须采用服务端返回的 <code>keepalive_ms / idle_timeout_ms</code>（MQTT Server Keep Alive 思路）。空闲 15 s ping、服务端 45 s 无有效帧断开；新增 <code>goaway</code>（停机排空）与 <code>close {code, reason}</code>（WebSocket 关闭码子集）。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">修订 06</span>调用语义：deadline、batch、错误号</h4>
+        <p><code>req</code> 增加 <code>deadline_ms</code>（剩余预算）与 <code>cancel</code> 传播；batch 每项带 <code>bid</code> 独立成败，单错不拖垮整批；错误对象加 <code>num</code>（gRPC 风格数字）与 <code>retryable</code>；调用端只对 <code>retryable:true</code> 的失败做指数退避 + 抖动重试，<b>已发出的鼠标/键盘等非幂等操作不自动重试</b>。</p>
+      </div>
+    </div>
+    <div class="callout warn">
+      <b>刻意不照搬的部分：</b>① 不做 QUIC / HTTP/2 式多路复用流——PeerJS 单 DataConnection 仍共享一条 SCTP 关联，本方案用“小帧 + 控制优先 + 轮转”缓解 HoL，不假装隔离；② 不做 MQTT QoS 1/2 重传——DataChannel 本身可靠有序，应用 ACK 只做窗口与“检测 fork 是否静默丢消息”；③ 不做跨重连会话恢复 / 连接迁移——v1 明确 Clean Start=1、Session Expiry=0，重连重新 auth 与订阅；④ 不做自定义加密或 token 进 URL/metadata——DTLS 已给端到端加密，token 只走 DTLS 内的 auth；⑤ 不为了“像大协议”上压缩、二进制编码或复杂优先级树，保持 JSON 可读与实现可测。
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin:0;font-size:15px">本轮参考的公开规范与资料</h3>
+    <ul class="src-list">
+      <li><a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel?ref=hackernoon.com">MDN · RTCDataChannel</a>（事件、属性、可靠/有序）</li>
+      <li><a href="https://developer.cdn.mozilla.net/en-US/docs/Web/API/RTCDataChannel/bufferedAmount">MDN · RTCDataChannel.bufferedAmount</a></li>
+      <li><a href="https://peerjs.com/client/api/peer">PeerJS · Peer API Reference</a>（serialization / reliable 默认值、ID 规则）</li>
+      <li><a href="https://peerjs.com/client/api/data-connection">PeerJS · DataConnection API</a></li>
+      <li><a href="https://peerjs.com/server/getting-started">PeerJS · PeerServer Getting Started</a>（alive_timeout / TURN 说明）</li>
+      <li><a href="https://www.aicassindra.com/blogs/bidi/bidi_rtc.html">WebRTC DataChannel 工程分析</a>（消息上限、背压、RFC 8841 / 8260）</li>
+      <li><a href="https://trembit.com/blog/webrtc-data-channels-ai-metadata/">WebRTC DataChannel 工程实践</a>（bufferedAmount 不等于送达）</li>
+      <li><a href="https://www.npmjs.com/package/@statewalker/webrun-streams-peerjs">PeerJS 原始消息上限实测（npm README）</a>（Chromium 262,143 B / Firefox↔Chrome 16,384 B，二手资料）</li>
+      <li><a href="https://datatracker.ietf.org/doc/html/rfc9113/">RFC 9113 · HTTP/2</a>（两级流控、SETTINGS、16 KiB 默认帧、GOAWAY）</li>
+      <li><a href="https://datatracker.ietf.org/doc/rfc9000/">RFC 9000 · QUIC</a>（两级流控、MAX_STREAMS、idle timeout）</li>
+      <li><a href="https://datatracker.ietf.org/doc/rfc4254/">RFC 4254 · SSH Connection Protocol</a>（通道窗口调整、最大包）</li>
+      <li><a href="https://docs.oasis-open.org/mqtt/mqtt/v5.0/cs01/mqtt-v5.0-cs01.html">OASIS · MQTT Version 5.0</a>（Keep Alive、Receive Maximum、Maximum Packet Size、Session Expiry）</li>
+      <li><a href="https://datatracker.ietf.org/doc/html/rfc6455">RFC 6455 · WebSocket Protocol</a> 与 <a href="https://www.iana.org/assignments/websocket/websocket.txt">IANA WebSocket 注册表</a></li>
+      <li><a href="https://grpc.github.io/grpc/core/md_doc_statuscodes.html">gRPC · Status codes</a> 与 <a href="https://grpc.io/docs/guides/error/">Error handling</a></li>
+      <li><a href="https://www.jsonrpc.org/specification">JSON-RPC 2.0 Specification</a></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ===== 03 拓扑与流程 ===== -->
+<section class="block" id="topology">
+  <div class="sec-head">
+    <span class="sec-num">03</span>
+    <h2>拓扑与连接流程</h2>
+    <span class="sub">数据面 P2P（打洞失败可经 TURN 中继）；broker 只做信令会合</span>
+  </div>
+  <div class="panel">
+    <div class="topo">
+      <div class="topo-row">
+        <div class="node future">
+          <div class="ntag">CONTROLLER · 另分支实现</div>
+          <h4>调用方（Web / CLI）</h4>
+          <div class="nlist">
+            <span>peer id = 随机</span>
+            <span>peerjs.js / SDK</span>
+            <span>serialization: json</span>
+            <span>reliable: true</span>
+            <span>label: kuuki-link/1</span>
+            <span>Link v1 编解码</span>
+          </div>
+        </div>
+        <div class="node broker">
+          <div class="ntag">SIGNALING · 默认公开 / 可自建</div>
+          <h4>PeerJS Broker</h4>
+          <div class="nlist">
+            <span>0.peerjs.com:443</span>
+            <span>wss / peerjs-server</span>
+            <span>只转发 offer/answer/ICE</span>
+            <span>不读业务数据</span>
+          </div>
+        </div>
+        <div class="node agent">
+          <div class="ntag">CONTROLLED-END · 本分支实现</div>
+          <h4>受控端 remote/</h4>
+          <div class="nlist">
+            <span>peer id = kuuki-agent-ROOM</span>
+            <span>PeerJsServerAdapter</span>
+            <span>PeerSession + Chunker</span>
+            <span>Core Router / Backends</span>
+          </div>
+        </div>
+      </div>
+      <div class="topo-arrows">
+        <span>① 发请求 / 收事件 ◀━━ ② WebRTC DataChannel（DTLS/SCTP，端到端） ━━▶</span>
+        <span class="mid">③ 仅建连阶段经 broker 交换信令　④ 打洞失败时 DataChannel 经 TURN 中继（加密不可读）</span>
+        <span></span>
+      </div>
+    </div>
+
+    <div class="callout">
+      <b>为什么走这条路：</b>旧实现的实测（2026-09-20 同机两端走公开 broker）是 broker 注册约 2 s、ICE 握手约 13 s、整条建连约 15 s；因此新方案的默认建连预算定为 <b>30 s</b>（可调），而不是局域网 WS 的 10 s 量级。
+    </div>
+
+    <div class="codetitle">连接时序（正常路径）</div>
+    <div class="flow" style="margin-top:8px">
+      <div class="step"><span class="no">01</span><div><b>受控端启动并解析配置</b><span>生成/校验 8 位房间码 → 派生 Peer ID <code>kuuki-agent-&lt;ROOM&gt;</code>；准备 token 与 PairInfo；初始化但尚未对外展示配对码。</span></div></div>
+      <div class="step"><span class="no">02</span><div><b>注册到 broker，等待 ready</b><span>连接 <code>wss://0.peerjs.com:443</code>（或自建 broker）注册固定 Peer ID；收到 broker 的 <code>open</code> 事件才算 ready；<b>ready 之后才打印房间码/配对二维码</b>。Peer ID 被占用按 D1/策略处理（自动换房或明确失败）。</span></div></div>
+      <div class="step"><span class="no">03</span><div><b>调用方经 broker 发起连接</b><span>调用方创建随机 Peer → <code>connect(peer_id, {serialization:"json", reliable:true, label:"kuuki-link/1", metadata:{v:1}})</code> → broker 交换 SDP/ICE → WebRTC 协商 → DataChannel <code>open</code>。<code>metadata</code> 只带非敏感版本号，<b>token 绝不放 metadata / broker URL</b>；默认建连超时 30 s；同一受控端可接受多个已认证会话（见 D5）。</span></div></div>
+      <div class="step"><span class="no">04</span><div><b>首条应用消息必须是 auth，并完成限额协商</b><span>DataChannel 打开后 <b>10 s 内</b>调用方发送 <code>auth</code>（协议版本 + token + 客户端信息 + 客户端接收上限）。受控端常量时间校验 token；失败回 <code>unauthorized</code> 并关闭（<code>close 1008</code>）；成功后返回 <code>session</code>、协议版本、服务端信息与<b>协商后的限额</b>（<code>max_frame_bytes / chunk_bytes / window_chunks / conn_window_bytes / ping_interval_ms / idle_timeout_ms / pong_timeout_ms</code> 等），调用端必须采用该返回值。</span></div></div>
+      <div class="step"><span class="no">05</span><div><b>进入业务会话</b><span>调用方发 <code>req</code>（单 op 或带 <code>bid</code> 的 <code>batch</code>，可带 <code>deadline_ms</code>），受控端返回 <code>res</code>；流式 op 先回 <code>{stream:"sN"}</code> 再持续推 <code>evt</code>；任何超过 <code>chunk_threshold_bytes</code> 的逻辑消息透明走分块 + 两级窗口 + ACK。</span></div></div>
+      <div class="step"><span class="no">06</span><div><b>心跳与保活（协商值优先）</b><span>空闲时任一端每 <code>ping_interval_ms</code>（默认 15 s）发 <code>ping</code>，对方回 <code>pong</code>（带原 <code>ts</code>）；调用端 <code>pong_timeout_ms</code>（默认 5 s）内未收到 pong 记一次失败，连续 2 次判定失效。受控端沿用 MQTT 5 的 1.5× 规则再加余量：<code>idle_timeout_ms</code>（默认 45 s）内没收到任何有效帧即断开该会话。</span></div></div>
+      <div class="step"><span class="no">07</span><div><b>优雅关闭、断开与重连</b><span>受控端停机先发 <code>goaway {reason, retry_after_ms, deadline_ms, last_id}</code> 并停止受理新请求，排空已受理请求后发 <code>close 1001/1012</code>；过载用 <code>close 1013</code>。DataChannel 关闭：受控端清理该会话的订阅、未完成请求与组装缓存，释放该会话按下的键/鼠标；调用方对所有未完成请求以 <code>disconnected</code> 失败，只有服务端标 <code>retryable:true</code> 或确认尚未提交的请求才重试（鼠标/键盘等非幂等操作不自动重发），然后指数退避（1.5 s × 2ⁿ，±20% 抖动，封顶 30 s）重建连接、重新 <code>auth</code>、按需重新订阅。<b>v1 不做跨重连请求恢复（Clean Start=1、Session Expiry=0）。</b></span></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 04 协议 ===== -->
+<section class="block" id="protocol">
+  <div class="sec-head">
+    <span class="sec-num">04</span>
+    <h2>PeerJS Link v1 协议</h2>
+    <span class="sub">DataChannel 上的 JSON 帧（UTF-8，字段 v:1）；所有帧 ≤ 协商的 max_frame_bytes；result / error 互斥、id 原样回</span>
+  </div>
+  <div class="panel">
+    <div class="table-wrap">
+      <table class="doc">
+        <thead><tr><th style="width:15%">层次</th><th style="width:24%">组成</th><th>职责</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">Signaling</td><td>PeerJS broker 协议（WebSocket/WSS）</td><td>注册 Peer ID、交换 SDP offer/answer 与 ICE 候选。不承载业务数据。</td></tr>
+          <tr><td class="mono">Transport</td><td>WebRTC DataChannel（DTLS/SCTP，可靠有序）</td><td>一条双向可靠消息通道；端到端加密；由 ICE 选路（host/srflx/relay）。</td></tr>
+          <tr><td class="mono">Link v1</td><td>JSON 帧（<code>auth / req / res / evt / cancel / ping / pong / goaway / close</code>）+ 分块层（<code>chunk.*</code>）</td><td>认证与限额协商、请求响应关联、事件流、deadline / 取消、心跳、优雅关闭；大消息透明分块、两级窗口与 ACK。核心 op 语义不感知传输大小。</td></tr>
+          <tr><td class="mono">Core</td><td>Op Schema / Router / Session / Backends</td><td>调用统一 handler；Link 只负责把 <code>req</code> 变成核心请求、把核心结果变成 <code>res</code>/<code>evt</code>。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="codetitle">消息类型一览（字段 v 固定为 1；id 为发送端连接内单调递增整数；stream 为服务端分配的流 id；bid 为 batch 项 id）</div>
+    <div class="table-wrap" style="margin-top:8px">
+      <table class="doc">
+        <thead><tr><th style="width:12%">k</th><th style="width:12%">方向</th><th style="width:40%">关键字段</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">auth</td><td><span class="tag c2s">C → S</span></td><td class="mono">id, token, protocol, client{name,version}, limits{max_frame_bytes}</td><td>必须是 DataChannel 打开后的第一条应用消息；10 s 内未完成则断开。客户端上限先声明，服务端在响应里给最终协商值。</td></tr>
+          <tr><td class="mono">req</td><td><span class="tag c2s">C → S</span></td><td class="mono">id, op, args, deadline_ms?　或　id, deadline_ms?, batch[{bid,op,args}…]</td><td>单个 op，或按 <code>bid</code> 独立成败的一等 batch（<code>batch</code> 与 <code>op/args</code> 互斥）。<code>deadline_ms</code> 是剩余预算（相对毫秒，缺省 30000）：对流式 op 约束到首个 res / 流建立，流建立后由 <code>cancel</code>、空闲超时与流自身续期管理；超时/取消会向下传播。</td></tr>
+          <tr><td class="mono">res</td><td><span class="tag s2c">S → C</span></td><td class="mono">id, ok:true, result　|　id, ok:false, error{code,num,message,retryable,details?}</td><td>与请求 <code>id</code> 原样关联；<code>result</code> 与 <code>error</code> 互斥；<code>result</code> 可以是 0 / false / "" / null / []，不得被吞。batch 用 <code>results:[{bid, ok, result|error}…]</code>，顺序不保证，按 <code>bid</code> 匹配。</td></tr>
+          <tr><td class="mono">evt</td><td><span class="tag s2c">S → C</span></td><td class="mono">stream, seq, data, final?</td><td>流式事件；<code>seq</code> 从 0 单调递增；<code>final:true</code> 表示该流结束（可带 reason）。</td></tr>
+          <tr><td class="mono">cancel</td><td><span class="tag c2s">C → S</span></td><td class="mono">stream　或　id, reason?</td><td><code>stream</code>：停止订阅并回收；<code>id</code>：尽力取消尚未完成的普通请求（已回流的用 stream 取消）。handler 必须收到取消信号并释放按下的键/鼠标。</td></tr>
+          <tr><td class="mono">ping / pong</td><td><span class="tag both">双向</span></td><td class="mono">ts, seq?</td><td>链路保活与延迟探测；空闲每 <code>ping_interval_ms</code>（默认 15 s）发一次；pong 原样带回 ts；连续 2 次 pong 超时判定失效；服务端 45 s 无有效帧断开。</td></tr>
+          <tr><td class="mono">goaway</td><td><span class="tag s2c">S → C</span></td><td class="mono">reason, retry_after_ms, deadline_ms, last_id, code</td><td>服务端优雅停机 / 下线排空（HTTP/2 GOAWAY 思路）：停止受理新 req（id 大于 last_id 不再进入），已受理请求在 deadline_ms 内完成或取消，然后发 <code>close 1001/1012</code>。调用端收到后停止发新请求，按 retry_after_ms + 抖动重连。</td></tr>
+          <tr><td class="mono">close</td><td><span class="tag both">双向</span></td><td class="mono">code, reason</td><td>关闭前尽量发送的礼貌帧，采用 WebSocket/IANA 关闭码子集：1000 正常、1001 going away、1002 协议错、1008 策略拒绝（含鉴权失败）、1009 消息过大、1011 内部错、1012 服务重启、1013 稍后重试（过载）。发送后关闭 DataChannel。</td></tr>
+          <tr><td class="mono">chunk.head / data / ack / end</td><td><span class="tag both">双向</span></td><td class="mono">见 §05</td><td>任何序列化后超过 <code>chunk_threshold_bytes</code> 的逻辑消息透明分块；接收端完整重组并校验字节数后才交付上层。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="codetitle">正常请求 / 响应、batch 与认证示例</div>
+    <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code><span class="cmt">// 1) 认证（必须首条；客户端声明接收上限）</span>
+{"v":1,"k":"auth","id":1,"token":"&lt;128-bit token&gt;","protocol":1,
+ "client":{"name":"web","version":"0.1.0"},"limits":{"max_frame_bytes":16384}}
+
+<span class="cmt">// 2) 认证响应：拿到 session 与服务端协商后的限额（调用端必须采用这些值）</span>
+{"v":1,"k":"res","id":1,"ok":true,"result":{
+  "session":"s-7f3a","protocol":1,
+  "server":{"name":"kuuki-remote","version":"0.2.0"},
+  "limits":{"max_frame_bytes":16384,"chunk_threshold_bytes":8192,"chunk_bytes":8192,
+            "window_chunks":8,"conn_window_bytes":262144,"ack_every_chunks":4,
+            "max_payload_bytes":25165824,"max_pending_assemblies":4,
+            "max_inflight_requests":32,"ping_interval_ms":15000,
+            "idle_timeout_ms":45000,"pong_timeout_ms":5000}}}
+
+<span class="cmt">// 3) 普通请求（deadline_ms 是剩余预算，可省略取 30000）</span>
+{"v":1,"k":"req","id":2,"deadline_ms":1500,"op":"mouse.click",
+ "args":{"button":"left","count":1,"x":640,"y":360}}
+
+<span class="cmt">// 4) 普通响应（0 / false / "" / [] / null 照实保留）</span>
+{"v":1,"k":"res","id":2,"ok":true,"result":{"clicked":true,"positioned_at":[640,360]}}
+
+<span class="cmt">// 5) 错误响应（result 与 error 互斥；num 与 gRPC status code 同源）</span>
+{"v":1,"k":"res","id":3,"ok":false,"error":{"code":"not_found","num":5,
+ "message":"屏幕上没有找到文字","retryable":false,"details":{"query":"保存"}}}
+
+<span class="cmt">// 6) batch：每项独立 bid、独立成败，单项失败不拖垮整批（响应可乱序，按 bid 匹配）</span>
+{"v":1,"k":"req","id":4,"deadline_ms":3000,"batch":[
+ {"bid":"a","op":"system.describe","args":{}},
+ {"bid":"b","op":"mouse.position","args":{}}]}
+{"v":1,"k":"res","id":4,"results":[
+ {"bid":"b","ok":false,"error":{"code":"bad_request","num":3,"message":"缺少字段","retryable":false,"details":{"field":"x"}}},
+ {"bid":"a","ok":true,"result":{"name":"kuuki-remote","version":"0.2.0"}}]}
+
+<span class="cmt">// 7) 流式请求：先回 stream 句柄，再推 evt；大字段实际走 §05 分块</span>
+{"v":1,"k":"req","id":5,"op":"screen.stream","args":{"fps":10,"format":"jpeg","max_width":1280}}
+{"v":1,"k":"res","id":5,"ok":true,"result":{"stream":"s-1"}}
+{"v":1,"k":"evt","stream":"s-1","seq":0,"data":{"format":"jpeg","width":1280,"height":720,"image_b64":"..."}}
+{"v":1,"k":"cancel","stream":"s-1"}
+{"v":1,"k":"evt","stream":"s-1","seq":1,"final":true,"data":{"reason":"cancelled"}}</code></pre></div>
+
+    <div class="callout warn">
+      <b>PeerJS 的两个默认值与 JSON-only：</b>调用端必须显式 <code>serialization:"json"</code> 且 <code>reliable:true</code>（官方 API 默认分别是 binary 与 false，漏掉会导致乱序或不可靠，不是小问题）。当前 Python PeerJS 运行时只支持 JSON 序列化，所以图片等二进制在业务字段里用 base64（约 +33%）；分块层按<b>序列化后的整帧 UTF-8 字节</b>计算预算，上层 op 的返回结构不因是否分块而变化。<b>协议不依赖旧的 <code>kuuki/sensor</code>、无 op 老消息或 <code>scroll delta</code> 分支。</b>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 05 分块与流控 ===== -->
+<section class="block" id="chunking">
+  <div class="sec-head">
+    <span class="sec-num">05</span>
+    <h2>分块、两级窗口流控与大负载</h2>
+    <span class="sub">序列化后 &gt; 8 KiB 的逻辑消息透明拆成 head / data… / ack / end；整帧 ≤ 16 KiB（协商），单传输 8 块 + 整连接 256 KiB 两级窗口</span>
+  </div>
+  <div class="panel">
+    <div class="table-wrap">
+      <table class="doc">
+        <thead><tr><th style="width:30%">参数（默认值，均可配置）</th><th style="width:16%">默认</th><th>理由</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">max_frame_bytes</td><td class="mono">16384</td><td>单帧（含 JSON 包装）序列化后的 UTF-8 字节上限。通过 <code>auth/res</code> 协商：取客户端声明、服务端上限与可用 DataChannel 上限的较小值。RFC 8841 缺省 64 KiB 只是缺省；跨浏览器保守取 16 KiB（HTTP/2 默认帧也是 16 KiB）。</td></tr>
+          <tr><td class="mono">chunk_threshold_bytes</td><td class="mono">8192</td><td>整条逻辑消息序列化后 ≤ 8 KiB 时单帧发送；超过才分块。必须小于 <code>max_frame_bytes</code>，给信封和 JSON 转义留余量。</td></tr>
+          <tr><td class="mono">chunk_bytes</td><td class="mono">8192</td><td>每块重字段文本的最大 UTF-8 字节数；按 UTF-8 码点边界切，不切坏多字节字符。发送前<b>再按整帧序列化长度复校</b>，超限就缩短该块（CJK / JSON 转义膨胀也稳）。</td></tr>
+          <tr><td class="mono">window_chunks</td><td class="mono">8 / 传输</td><td>单个 <code>cid</code> 最多 8 个未 ACK 块（约 64 KiB payload）；借鉴 HTTP/2 流窗口与 SSH 通道窗口。</td></tr>
+          <tr><td class="mono">conn_window_bytes</td><td class="mono">262144 / 连接</td><td>整个连接所有 <code>cid</code> 未 ACK + 排队块的在途 payload 字节上限（256 KiB）；防止多路大响应把对端或 fork 缓冲打爆。</td></tr>
+          <tr><td class="mono">ack_every_chunks</td><td class="mono">4</td><td>接收端累计新增收到 ≥4 个连续块就回累计 <code>chunk.ack</code>（窗口一半，避免停等）；收到 <code>end</code> 时立即 ACK。</td></tr>
+          <tr><td class="mono">max_payload_bytes</td><td class="mono">24 MiB</td><td>单条逻辑消息上限（重字段文本原始 UTF-8 字节）；超限 <code>payload_too_large</code>（num 8），避免内存被撑爆。大图应优先用尺寸/质量/格式控制体积。</td></tr>
+          <tr><td class="mono">max_chunks</td><td class="mono">4096</td><td>单条消息最大块数；24 MiB / 8 KiB ≈ 3072 块，留有安全余量。</td></tr>
+          <tr><td class="mono">max_pending_assemblies</td><td class="mono">4</td><td>每个会话同时最多组装 4 条分块消息（对应 QUIC / HTTP/2 并发流限制）；新来超限的 head 直接拒绝，不静默丢旧。</td></tr>
+          <tr><td class="mono">assembly_timeout</td><td class="mono">30 s</td><td>从 head 开始计时；超时清掉该组并让对应请求以失败结束，绝不返回半截结果。</td></tr>
+          <tr><td class="mono">max_inflight_requests</td><td class="mono">32 / 会话</td><td>每会话并发在途普通请求上限；超限返回 <code>overloaded</code>（num 8，<code>retryable:true</code>），避免单个控制端淹没受控端。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="codetitle">分块消息格式与示例（所有帧序列化后均 ≤ max_frame_bytes = 16384 B）</div>
+    <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code><span class="cmt">// 重字段（heavy field）：res.result / req.args / evt.data 等；meta 是去掉重字段后的原消息骨架，body 指明重字段名</span>
+{"v":1,"k":"chunk.head","cid":"c17","n":18,"bytes":143210,
+ "meta":{"k":"res","id":7,"ok":true,"body":"result"}}
+
+{"v":1,"k":"chunk.data","cid":"c17","i":0,"d":"{\"format\":\"png\",\"image_b64\":\"iVBORw0KGgo..."}
+<span class="cmt">// … i=1..3 …（每块 d 的原始 UTF-8 字节 ≤ chunk_bytes，且整帧 ≤ max_frame_bytes）</span>
+{"v":1,"k":"chunk.ack","cid":"c17","upto":4}   <span class="cmt">// 接收端→发送端：已连续收到 [0, upto)，释放两级窗口中的对应 credit</span>
+<span class="cmt">// … 窗口继续推进 i=4..17，end 前可能再有若干次 ack …</span>
+{"v":1,"k":"chunk.end","cid":"c17"}
+
+<span class="cmt">// 接收端重组：校验 0..n-1 收齐、各块 d 的 UTF-8 字节总和 == bytes、JSON 解析成功，才交付上层</span>
+<span class="cmt">// 完整消息与单包发送完全同构：{"v":1,"k":"res","id":7,"ok":true,"result":{...}}</span></code></pre></div>
+
+    <div class="callout">
+      <b>两级窗口怎么算：</b>单传输最多 <code>window_chunks=8</code> 个未 ACK 块（8 × 8 KiB ≈ 64 KiB payload）；同一连接上无论多少条分块消息并发，未 ACK + 排队 payload 合计不超过 <code>conn_window_bytes=256 KiB</code>；每收到一次累计 <code>chunk.ack.upto</code> 同时释放两级窗口。所有 <code>head/data/ack/end</code> 与控制帧本身也受 <code>max_frame_bytes</code> 约束。<br>
+      <b>为什么不能靠“另开一条 bulk 通道”解决队头阻塞：</b>WebRTC 文档指出同一 PeerConnection 上的多个 DataChannel 共享一条 SCTP 关联，没有 RFC 8260 消息交错时，大消息仍会拖慢其他通道。本方案靠<b>小帧 + 控制帧优先 + 多 cid 轮转</b>缓解 HoL，不把“多开通道”当 bulkhead。
+    </div>
+
+    <div class="grid2" style="margin-top:12px">
+      <div class="mini-card">
+        <h4>发送侧规则</h4>
+        <p><b>① 发送调度器</b>：<code>ack/cancel/ping/pong/goaway/close</code> 控制帧小且优先；bulk <code>chunk.data</code> 按 <code>cid</code> 轮转、帧粒度交错，不把一条大消息连续灌满连接。<b>② 两级 credit</b>：发块前同时检查该 <code>cid</code> 未 ACK &lt; 8 块，且整连接在途 payload &lt; 256 KiB；不满足就等待 ACK，超时或关闭立即清理。<b>③ 整帧预算</b>：每条帧序列化后 ≤ <code>max_frame_bytes</code>；每块 <code>d</code> ≤ <code>chunk_bytes</code>，超限就缩短当前块（UTF-8 码点边界），不假设“8K 码点 = 8K 字节”。<b>④ 浏览器背压</b>：调用端发送前看 <code>bufferedAmount</code>，高于高水位（建议 256 KiB）等 <code>bufferedamountlow</code>，并同时监听 <code>close/error</code> 解除等待；<code>bufferedAmount</code> 只算本地队列，不是送达回执。<b>⑤ 受控端</b>：不依赖 fork 内部 buffer；确认 <code>conn.open</code> 后由 ACK 窗口推进，ACK 超时/失败即报错并清理整组。</p>
+      </div>
+      <div class="mini-card">
+        <h4>接收侧规则</h4>
+        <p><b>① head 校验</b>：<code>n ≤ 4096</code>、<code>bytes ≤ 24 MiB</code>、<code>body</code> 合法且 <code>meta</code> 为小骨架；超限回 <code>payload_too_large</code> 并拒绝。<b>② data 校验</b>：<code>i</code> 越界、同索引内容冲突、单块 <code>d</code> 字节 &gt; <code>chunk_bytes</code> 或整帧 &gt; <code>max_frame_bytes</code> → <code>protocol_error</code>，关闭该会话（<code>close 1002</code>）。<b>③ ack 规则</b>：连续收到新增 ≥4 块或收到 <code>end</code> 时立即回累计 <code>ack.upto</code>；<code>upto</code> 只增不回退，且 ≤ <code>n</code>。<b>④ 重组校验</b>：<code>end</code> 必须收齐 <code>0..n-1</code>、各块 UTF-8 字节总和 == <code>bytes</code> 且拼接后 JSON 解析成功，否则丢组并令请求失败，<b>不返回部分结果</b>。<b>⑤ 流式推帧</b>：进入分块前用有界队列；满时丢最旧整帧并在 <code>seq</code> 留缺口，绝不半途丢已开始的 <code>cid</code>；背压时降帧率。</p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <b>为什么必须保留应用层 ACK，而不只靠 DataChannel：</b>DataChannel 只在 SCTP 层保证可靠有序，<code>send()</code> 只代表入队；而现用 Python fork 既不暴露 <code>bufferedAmount</code>，还把 <code>SerializationType.Binary</code>、库内 <code>__peerData</code> 分块整段注释掉，且 <code>_tryBuffer()</code> 里对 <code>_trySend(msg)</code> 没有 <code>await</code>（触发背压时可能静默丢消息）。新方案把分块、两级窗口与 ACK 放在 <code>chunker.py / link.py</code>：<b>丢一块 → ACK 不推进 → 超时清理整组并报错</b>，把“静默丢消息”变成可检测、不会返回半截结果的失败；链路层之外完全感知不到。
+    </div>
+  <div class="callout warn" style="margin-top:12px">
+      <b>与 §11 KCP 试验的边界：</b>本节的 <code>link/1</code>（可靠有序 DataChannel + 分块两级窗口 + 应用 ACK）仍是<b>默认且唯一默认实现</b>。KCP 隧道若启用（<code>carrier:"kcp/1"</code>），由 KCP 接管可靠传输，<b>本节 chunk.head/data/ack/end 停用</b>，两者不能叠在同一通道上。
+    </div>
+  </div>
+</section>
+
+<!-- ===== 06 配对与安全 ===== -->
+<section class="block" id="pairing">
+  <div class="sec-head">
+    <span class="sec-num">06</span>
+    <h2>房间码、配对与安全模型</h2>
+    <span class="sub">房间码只是地址，Peer ID 不做身份；token 才是凭证，且只在 DTLS 内的 auth 发送</span>
+  </div>
+  <div class="panel">
+    <div class="grid2">
+      <div class="mini-card">
+        <h4>房间码 / Peer ID</h4>
+        <p><b>房间码</b>：8 位，字符表 <code>ABCDEFGHJKMNPQRSTUVWXYZ23456789</code>（31 字符，去掉易混淆的 <code>I L O 0 1</code>），31<sup>8</sup> ≈ 8.5×10<sup>11</sup> 组合。<br><b>规范化</b>：输入去空格与连字符、统一大写；展示可分组为 <code>XXXX-XXXX</code>，但连字符不属于 ID。<br><b>Peer ID</b>：<code>kuuki-agent-&lt;ROOM&gt;</code>（全新前缀）。<br><b>定位</b>：Peer ID 在 broker 命名空间内唯一，只作寻址；<b>不是凭证</b>，知道房间码 ≠ 拿到控制权。PeerJS 官方也明确建议不要把 Peer ID 当身份标识，身份信息放 <code>metadata</code>——本方案只把非敏感 <code>{v:1}</code> 放 metadata，身份由 token 认证建立。</p>
+      </div>
+      <div class="mini-card">
+        <h4>token 与认证策略</h4>
+        <p><b>默认要求认证</b>：未显式提供 token 时启动自动生成 128-bit 随机 token（base32 26 字符），本次运行有效；也可用配置文件/参数固定。<br><b>校验</b>：常量时间比较（<code>hmac.compare_digest</code>），认证超时 10 s；失败回 <code>unauthorized</code> 并 <code>close 1008</code>。<br><b>token 只在 DTLS 内传</b>：不得出现在 broker URL/查询串、PeerJS <code>connect</code> 的 metadata / label、日志明文；metadata 只放 <code>{v:1}</code> 等非敏感标签。<br><b>关闭认证</b>：只有显式 <code>auth: none</code> 才允许并打印显著警告（仅限可信局域网调试）。<br><b>会话状态</b>：认证结果存在受控端自己的 Session 表里，不往第三方连接对象挂属性。</p>
+      </div>
+    </div>
+
+    <div class="codetitle">PairInfo（配对信息的规范结构）</div>
+    <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code>{
+  "v": 1,
+  "room": "7KQ9M2XD",
+  "peer_id": "kuuki-agent-7KQ9M2XD",
+  "label": "kuuki-link/1",
+  "broker": {"secure": true, "host": "0.peerjs.com", "port": 443, "path": "/", "key": "peerjs"},
+  "ice": [{"urls": "stun:stun.example.org:3478"}],
+  "token_required": true,
+  "token": "&lt;128-bit token&gt;",
+  "token_in_pairing": true
+}</code></pre></div>
+    <div class="callout warn" style="margin-top:10px">
+      <b>二维码 / 配对 URI：</b><code>kuuki-peer://v1/&lt;base64url(UTF-8(PairInfo))&gt;</code>。<code>token_in_pairing</code> 默认 <code>true</code>（受控端本地屏幕展示、手机扫码即控）；<code>token</code> 是控制凭证，截屏/共享屏幕/拍照外传等于泄露控制权，可用参数隐藏 token（二维码只带地址，token 另行输入）或重启轮换 token。配对信息只在 broker <code>ready</code> 之后展示。<b>调用端拿到 PairInfo 后只用它构造 PeerJS 连接参数</b>：<code>label</code> 取 PairInfo，<code>metadata</code> 固定 <code>{v:1}</code>，token 留在 DataChannel 打开后的 <code>auth</code> 里发送。
+    </div>
+
+    <div class="table-wrap" style="margin-top:12px">
+      <table class="doc">
+        <thead><tr><th style="width:22%">安全边界</th><th>本方案的态度</th></tr></thead>
+        <tbody>
+          <tr><td><b>broker 能看到什么</b></td><td>Peer ID、连接 metadata（仅非敏感版本号）、双方 IP / SDP / ICE 候选；<b>看不到</b> <code>auth</code> 里的 token 与 DataChannel 内业务消息（DTLS 端到端加密）。</td></tr>
+          <tr><td><b>TURN 能看到什么</b></td><td>中继加密后的 DTLS/SCTP 流量与流量元数据；看不到业务明文。PeerJS 只做信令，对称 NAT 仍需配置 TURN 才能稳连。</td></tr>
+          <tr><td><b>房间码被猜到</b></td><td>攻击者可尝试发起连接，但没有 token：首条非 auth 请求一律拒绝，auth 失败返回 <code>unauthorized</code>（num 16）并 <code>close 1008</code>；记录来源 peerId（仅排障）。</td></tr>
+          <tr><td><b>内存 / 协议攻击</b></td><td>限制认证期 10 s、单帧 16 KiB、单块 8 KiB、单消息 24 MiB、组装并发 4、在途请求 32、整连接在途 256 KiB、空闲 45 s 断开；畸形 JSON / 超限帧 / 越界 chunk → <code>protocol_error</code> 或 <code>payload_too_large</code> 并关闭该会话（<code>close 1002/1009</code>），不影响其他会话与进程。</td></tr>
+          <tr><td><b>多会话并发</b></td><td>默认最多 4 个已认证会话（可配置）；所有真实输入经全局 <code>InputCoordinator</code> 串行/组锁，绝不交错。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 07 Broker 与 ICE ===== -->
+<section class="block" id="broker">
+  <div class="sec-head">
+    <span class="sec-num">07</span>
+    <h2>Broker、ICE / TURN 与运行时约束</h2>
+    <span class="sub">broker 可换自建；本机 ICE 候选过滤写进受控端；fork 已知缺陷全部收口到 Link 内</span>
+  </div>
+  <div class="panel">
+    <div class="grid2">
+      <div class="mini-card">
+        <h4>Broker 配置</h4>
+        <p><b>默认</b>：公开 cloud broker <code>wss://0.peerjs.com:443</code>（<code>secure:true</code>，<code>path:"/"</code>，<code>key:"peerjs"</code>）—— 零部署，手机/异地直接可用。<br><b>可覆盖</b>：<code>host / port / path / key / secure</code>，可指向自建 <code>peerjs-server</code>；配置来自新 AppConfig（CLI / 配置文件 / 环境变量统一，命名见主蓝图 C04）。<br><b>ready 语义</b>：broker 确认 Peer ID 注册（<code>open</code> 事件）后才展示配对信息；注册超时 20 s 报错退出/重试。<br><b>ID 冲突</b>：broker 返回 ID 被占用时，自动模式下重新生成房间码（最多 5 次），显式指定房间时立即失败并提示换码。<br><b>两套心跳别混淆</b>：PeerJS 信令 WebSocket 自带 <code>pingInterval=5000 ms</code>（自建 PeerServer <code>alive_timeout=60000 ms</code>），由 PeerJS 库/服务端管；Link 层的 15 s ping / 45 s idle 是 DataChannel 上的应用心跳，两者独立。</p>
+      </div>
+      <div class="mini-card">
+        <h4>ICE / TURN 与候选过滤</h4>
+        <p><b>默认 STUN</b> + 可配置 ICE 列表（配置/环境变量；支持 <code>stun:</code> / <code>turn:</code> URL 或 JSON）；<b>对称 NAT 必须配 TURN</b>才能稳连。<br><b>本机候选过滤</b>：建立 <code>aioice</code> 连接前剔除不可用地址——环回、链路本地 <code>169.254.0.0/16</code> 与 <code>fe80::/10</code>、未指定/组播、失效网卡地址；提供调试开关允许保留 link-local 做排障对照。<br><b>原因</b>：Windows 上断开的虚拟网卡（Bluetooth PAN、VPN TAP）常残留 169.254 地址，aioice 会尝试 bind 并失败，导致信令正常但 DataChannel 永远建不起来（旧实现踩过的真坑）。</p>
+      </div>
+    </div>
+
+    <div class="codetitle">PeerJS 运行时（Python fork）已知约束与隔离策略</div>
+    <div class="table-wrap" style="margin-top:8px">
+      <table class="doc">
+        <thead><tr><th style="width:26%">约束</th><th style="width:37%">后果</th><th>新方案怎么处理</th></tr></thead>
+        <tbody>
+          <tr><td>调用端 PeerJS 默认 <code>serialization:binary</code>、<code>reliable:false</code></td><td>不显式覆盖时序列化不匹配，且 DataChannel 可能无序/不可靠</td><td>契约强制 <code>serialization:"json"</code> + <code>reliable:true</code> + <code>label:"kuuki-link/1"</code>；受控端连接回调若可判定 <code>reliable=false</code> 直接 <code>close 1008</code> 拒绝。</td></tr>
+          <tr><td>只支持 JSON 序列化（Binary 被注释）</td><td>图片等二进制只能 base64，体积约 +33%</td><td>业务字段用 base64；分块层按整帧序列化后的 UTF-8 字节计数（16 KiB 帧 / 8 KiB 块）；大图用尺寸/质量/格式控制。Link 内部封装，未来可换原生二进制实现。</td></tr>
+          <tr><td>库内分块（<code>__peerData</code>）被注释</td><td>大消息必须自己拆</td><td><code>chunker.py</code> 负责 head/data/ack/end 与重组；8 KiB 分块阈值、16 KiB 整帧上限、单传输 8 块 + 整连接 256 KiB 两级窗口、每 4 块累计 ACK。</td></tr>
+          <tr><td><code>_tryBuffer()</code> 未 await <code>_trySend</code></td><td>触发内部背压/未打开时可能静默丢消息</td><td>不依赖库内部缓冲：确认 <code>conn.open</code> 后才发；发送调度控制帧优先、单传输/连接两级窗口、块级轮转；<b>应用层 ACK 是唯一送达依据</b>——丢块 → ACK 不推进 → 超时整组失败，不半截交付。</td></tr>
+          <tr><td>Python fork 不暴露 <code>bufferedAmount</code> / <code>bufferedamountlow</code></td><td>受控端无法像浏览器那样看本地发送队列</td><td>受控端靠应用层 credit 窗口 + 有界发送队列限流；浏览器调用端必须用 <code>bufferedAmountLowThreshold</code> + <code>bufferedamountlow</code>，且同时监听 <code>close/error</code> 解除等待。</td></tr>
+          <tr><td>aioice 枚举本机地址不做可用性过滤</td><td>失效虚拟网卡 169.254 地址导致 bind 失败</td><td><code>ice.py</code> 注入候选地址过滤并记录被剔除地址；调试开关可关闭过滤做对照。</td></tr>
+          <tr><td>Peer ID 由 broker 全局占用</td><td>同房间码冲突或重启残留占用导致注册失败</td><td>8 位房间码降低碰撞；ready 前不展示配对码；冲突自动换房或明确失败。</td></tr>
+          <tr><td>信令心跳与 DataChannel 心跳是两套</td><td>误以为 broker ping 就代表 P2P 链路还活着</td><td>broker 层心跳交给 PeerJS；Link 层单独 15 s ping / 5 s pong 超时 / 45 s idle 断开，并以 <code>auth</code> 协商值为准。</td></tr>
+          <tr><td>公开 broker 是外部依赖</td><td>服务不可达时无法会合</td><td>Broker 可自建；注册失败有重试与明确错误；doctor 检查 broker WSS 可达性。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 08 错误模型与故障矩阵 ===== -->
+<section class="block" id="failures">
+  <div class="sec-head">
+    <span class="sec-num">08</span>
+    <h2>错误模型与故障矩阵</h2>
+    <span class="sub">错误对象 = 稳定 string code + gRPC 风格 num + message + retryable + details；不出现半截数据或静默挂起</span>
+  </div>
+  <div class="panel">
+    <div class="table-wrap">
+      <table class="doc">
+        <thead><tr><th style="width:18%">错误 code（稳定串）</th><th style="width:18%">num / gRPC 对齐</th><th style="width:12%">归属</th><th>触发场景 / 默认 retryable</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">unauthorized</td><td class="mono">16 UNAUTHENTICATED</td><td>Link</td><td>未认证就发非 auth 消息、token 缺失/错误、认证超时。返回后 <code>close 1008</code>。<b>retryable:false</b>（除非换正确 token）。</td></tr>
+          <tr><td class="mono">protocol_error</td><td class="mono">13 INTERNAL</td><td>Link</td><td>JSON 解析失败、<code>v</code> 不支持、缺字段、未知 <code>k</code>、帧 &gt; 上限、chunk 索引越界/重复冲突；关闭 <code>1002</code>。<b>false</b>。</td></tr>
+          <tr><td class="mono">payload_too_large</td><td class="mono">8 RESOURCE_EXHAUSTED</td><td>Link</td><td>单条逻辑消息 &gt; 24 MiB、块数 &gt; 4096、单帧 &gt; <code>max_frame_bytes</code>；关闭 <code>1009</code>。<b>false</b>。</td></tr>
+          <tr><td class="mono">payload_incomplete</td><td class="mono">15 DATA_LOSS</td><td>Link</td><td>分块缺块/未收到 end/字节总数不符/组装超时（对外通常表现为对应请求失败）。<b>false</b>。</td></tr>
+          <tr><td class="mono">overloaded</td><td class="mono">8 RESOURCE_EXHAUSTED</td><td>Link / Core</td><td>会话在途请求 &gt; 32、发送/组装状态配额满；可带 <code>retry_after_ms</code>。<b>true</b>（按退避重试）。</td></tr>
+          <tr><td class="mono">cancelled</td><td class="mono">1 CANCELLED</td><td>Link / Core</td><td>请求被 <code>cancel</code> 中止；流结束事件 <code>final:true, reason:"cancelled"</code>。<b>false</b>（是否重发由调用方决定）。</td></tr>
+          <tr><td class="mono">timeout</td><td class="mono">4 DEADLINE_EXCEEDED</td><td>Core / Link</td><td>请求 <code>deadline_ms</code> 到期（默认 30 s）、建连超过 30 s、心跳失效。<b>默认 false</b>；只有服务端显式标 <code>retryable:true</code> 且调用方确认操作幂等时才重试——状态变更操作可能已执行。</td></tr>
+          <tr><td class="mono">disconnected</td><td class="mono">14 UNAVAILABLE</td><td>调用端语义</td><td>DataChannel 在请求完成前关闭或异常断开（无 close 帧，按 WebSocket 1006 语义）。未提交请求可重连后重发；已发出的鼠标/键盘等输入操作<b>不自动重试</b>。</td></tr>
+          <tr><td class="mono">unavailable</td><td class="mono">14 UNAVAILABLE</td><td>Core / Link</td><td>受控端正在关闭、已发 <code>goaway</code> 或暂时不可用；<b>true</b>（按 <code>retry_after_ms</code> + 抖动重连）。</td></tr>
+          <tr><td class="mono">bad_request</td><td class="mono">3 INVALID_ARGUMENT</td><td>Core</td><td>参数不合法、缺字段或类型错。<b>false</b>。</td></tr>
+          <tr><td class="mono">not_found</td><td class="mono">5 NOT_FOUND</td><td>Core</td><td>op 的目标/文字/窗口等不存在。<b>false</b>。</td></tr>
+          <tr><td class="mono">unsupported</td><td class="mono">12 UNIMPLEMENTED</td><td>Core</td><td>op 或能力不支持。<b>false</b>。</td></tr>
+          <tr><td class="mono">conflict</td><td class="mono">10 ABORTED</td><td>Core</td><td>状态冲突、并发修改失败。<b>false</b>（修正状态后可重试）。</td></tr>
+          <tr><td class="mono">internal</td><td class="mono">13 INTERNAL</td><td>Core</td><td>未预期异常，禁止裸异常泄漏。<b>false</b>。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid2" style="margin-top:12px">
+      <div class="mini-card">
+        <h4>统一错误对象（JSON-RPC 形状 + gRPC 数字）</h4>
+        <p><code>error: {"code":"not_found","num":5,"message":"...","retryable":false,"details":{...}}</code><br>
+          ① <code>result</code> 与 <code>error</code> 互斥，<code>res.id</code> 必须原样回请求 id（JSON-RPC 2.0 规则）；② <code>details</code> 对应 JSON-RPC 的可选 <code>data</code>，给调用端定位问题但不替代稳定 <code>code</code>；③ <code>num</code> 与 gRPC status code 对齐，WS / PeerJS / gRPC 三种传输共享同一套核心映射；④ batch 每一项是独立小响应，带 <code>bid</code>，单项错误不改变整批其它项；⑤ 调用端只对 <code>retryable:true</code> 且操作幂等的失败自动重试。</p>
+      </div>
+      <div class="mini-card">
+        <h4>关闭码（WebSocket / IANA 子集）</h4>
+        <p><code>close {code, reason}</code> 尽量在关闭 DataChannel 前发送：<b>1000</b> 正常结束；<b>1001</b> going away（受控端下线）；<b>1002</b> 协议错（畸形/越界/超限帧）；<b>1008</b> 策略拒绝（鉴权失败/未认证）；<b>1009</b> 消息过大；<b>1011</b> 内部错；<b>1012</b> 服务重启；<b>1013</b> 稍后重试（过载）。若底层直接断掉没有 close 帧，调用端按 WebSocket <b>1006 异常关闭</b>语义清理 pending，并把未提交请求标为 <code>disconnected</code>。</p>
+      </div>
+    </div>
+
+    <div class="codetitle">故障矩阵</div>
+    <div class="table-wrap" style="margin-top:8px">
+      <table class="doc">
+        <thead><tr><th style="width:20%">场景</th><th style="width:28%">检测</th><th style="width:28%">受控端处理</th><th>调用方看到</th></tr></thead>
+        <tbody>
+          <tr><td>broker 不可达 / TLS 失败</td><td>注册连接错误 / 20 s 超时</td><td>指数退避重试；不 ready、不展示配对码；doctor 报错</td><td>连接 peer 失败 / 超时</td></tr>
+          <tr><td>Peer ID 被占用</td><td>broker 错误事件</td><td>自动模式换房间码重试（≤5 次）；显式房间直接失败</td><td>配对信息更新或启动失败提示</td></tr>
+          <tr><td>ICE / 建连失败</td><td>30 s 内 DataChannel 未 open</td><td>关闭该 Peer 连接，记录候选类型与 STUN/TURN 提示</td><td>建连超时，可重试</td></tr>
+          <tr><td>调用端漏设 <code>reliable:true</code></td><td>连接回调可判定 <code>reliable=false</code>；后续出现乱序/丢序</td><td>明确 <code>close 1008</code> + 错误说明；契约已在文档与测试中强制</td><td>收到明确拒绝，修正调用端参数</td></tr>
+          <tr><td>鉴权失败 / 超时 10 s</td><td>auth 校验失败或计时器到</td><td>回 <code>unauthorized</code>（num 16）后 <code>close 1008</code>；日志脱敏</td><td>收到错误并断开</td></tr>
+          <tr><td>协议版本不匹配 / 畸形帧</td><td>codec 校验、整帧字节数 / chunk 索引检查</td><td>回 <code>protocol_error</code>（num 13）或 <code>payload_too_large</code> 后 <code>close 1002/1009</code>，只影响该会话</td><td>收到明确错误并断开</td></tr>
+          <tr><td>大响应（截图 &gt; 8 KiB）</td><td>序列化后 &gt; <code>chunk_threshold_bytes</code></td><td><code>chunk.head/data/ack/end</code>；整帧 ≤16 KiB；单传输 8 块 + 连接 256 KiB 两级窗口；每 4 块累计 ACK</td><td>完整重组后拿到原结果，与单包同构</td></tr>
+          <tr><td>分块丢块 / 缺 end / fork 静默丢消息</td><td>字节总数或 JSON 校验失败；ACK 不推进；30 s 组装超时</td><td>丢弃整组并清 pending，请求返回失败（<code>payload_incomplete</code> num 15）；<b>不返回半截结果</b></td><td>请求失败/超时，不拿到坏数据</td></tr>
+          <tr><td>接收端太慢 / 窗口耗尽</td><td>单传输 8 块未 ACK、连接 256 KiB 满、浏览器 <code>bufferedAmount</code> 高水位</td><td>发送端暂停 bulk 块等 ACK / <code>bufferedamountlow</code>（close/error 也解除等待）；控制帧不排队；流式队列满丢最旧整帧并降帧率</td><td>延迟增大或帧率下降；连接不崩</td></tr>
+          <tr><td>deadline 到期 / 客户端 cancel</td><td><code>deadline_ms</code> 计时器或收到 <code>cancel</code></td><td>取消 handler、释放该请求按下的键/鼠标、抑制迟到的 res；返回 <code>timeout</code>（num 4）或 <code>cancelled</code>（num 1）</td><td>收到明确错误；无卡键/残留输入</td></tr>
+          <tr><td>服务端优雅关闭 / goaway</td><td>进程关闭信号 / 维护</td><td>发 <code>goaway {reason, retry_after_ms, deadline_ms, last_id}</code> → 停收新 req → 排空已受理请求 → <code>close 1012</code>（或 1001）→ 注销 broker</td><td>停止发新请求，等待未完成结果；按 retry_after_ms + 抖动重连重认证</td></tr>
+          <tr><td>过载 / 并发超限</td><td>会话在途请求 &gt;32 或发送/组装配额满</td><td>返回 <code>overloaded</code>（num 8，<code>retryable:true</code>，带 retry_after_ms）或 <code>close 1013</code></td><td>按退避重试；避免重试风暴（±20% 抖动）</td></tr>
+          <tr><td>心跳空闲超时 / 网络闪断</td><td>服务端 45 s 无有效帧；调用端连续 2 次 pong 超时；DataChannel Close</td><td>释放会话：取消订阅、清空组装与请求、释放按键/鼠标</td><td>未完成请求 <code>disconnected</code>；退避重连 + 重认证 + 重新订阅，v1 不恢复旧请求</td></tr>
+          <tr><td>恶意超大负载 / 畸形消息</td><td>限额检查 / JSON 解析</td><td><code>payload_too_large</code> 或 <code>protocol_error</code>，仅断开该会话；其它会话不受影响</td><td>收到错误后断开</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 09 代码落位 ===== -->
+<section class="block" id="modules">
+  <div class="sec-head">
+    <span class="sec-num">09</span>
+    <h2>受控端代码落位与调用端契约</h2>
+    <span class="sub">按主蓝图 D5 的 remote/ 内部分层：transports/peerjs 自成一块，peerjs fork 只出现在 link.py</span>
+  </div>
+  <div class="panel">
+    <div class="grid2">
+      <div>
+        <div class="codetitle" style="margin-top:0">目录结构（本分支新增/重写）</div>
+        <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code>remote/
+  transports/
+    peerjs/
+      __init__.py
+      adapter.py      <span class="cmt"># PeerJsServerAdapter：启停 / broker ready / 会话表</span>
+      link.py         <span class="cmt"># PeerJsLink：唯一 import peerjs；open/close/send/事件→队列 + 发送调度器（控制优先/轮转）</span>
+      protocol.py     <span class="cmt"># Link v1 消息定义、校验、编解码、goaway/close、error num 映射</span>
+      chunker.py      <span class="cmt"># head/data/ack/end 拆装、两级窗口（8 块/256 KiB）、字节预算与限额</span>
+      session.py      <span class="cmt"># PeerSession：auth 协商态、req→core、evt 流、deadline/cancel/goaway</span>
+      pairing.py      <span class="cmt"># 房间码生成/规范化、token、PairInfo/URI</span>
+      ice.py          <span class="cmt"># peer options 构造、本机候选过滤</span>
+  app/
+    doctor.py         <span class="cmt"># peerjs 检查：broker 可达 + 可选回环/真机自检</span></code></pre></div>
+      </div>
+      <div>
+        <div class="codetitle" style="margin-top:0">模块职责与边界</div>
+        <div class="mini-card" style="margin-top:8px">
+          <p><b><code>adapter.py</code></b>：实现统一 TransportAdapter，对外暴露 start / close / describe；持有 broker 配置、已注册 Peer ID、连接/会话集合（max_sessions=4）；拒绝 reliable=false 的连接；不解析业务 op。<br><br>
+          <b><code>link.py</code></b>：唯一 import <code>peerjs</code> 包的地方；把回调适配成 asyncio 队列；提供 <code>send_json(obj)</code>、<code>on_message</code>、<code>on_close</code>；承载发送调度器（控制帧优先、多 cid 轮转）、单帧字节预算与两级窗口等待；不依赖 fork 内部缓冲。<br><br>
+          <b><code>protocol.py</code></b>：校验 <code>v/k/id/op/args/stream/seq/bid/deadline_ms</code> 等字段；定义 <code>goaway/close</code>、错误 code 常量与 gRPC num 映射；不依赖核心 op 列表。<br><br>
+          <b><code>session.py</code></b>：每条 DataChannel 一个 PeerSession：先 auth（10 s 限时）并确定协商限额 → 再转发到核心 Router；管理该会话的 in-flight 表、deadline、流订阅、cancel 传播、goaway 排空与超时；不跨会话共享状态。<br><br>
+          <b><code>chunker.py</code> / <code>pairing.py</code> / <code>ice.py</code></b>：纯逻辑可单测，不依赖网络与 broker；chunker 明确区分 <code>chunk_bytes</code>（原始 UTF-8 字节）与整帧序列化长度。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="codetitle">调用端契约（后续 Web / CLI / SDK 分支必须实现）</div>
+    <div class="grid2" style="margin-top:8px">
+      <div class="mini-card">
+        <h4><span class="badge do">必须</span>PeerJS 配置对齐</h4>
+        <p>使用 PeerJS（浏览器用 peerjs.js）并显式 <code>serialization:"json"</code> + <code>reliable:true</code> + <code>label:"kuuki-link/1"</code>；<code>metadata</code> 只放 <code>{v:1}</code>；随机 peer id；<code>connect(pair.peer_id, options)</code> 后等待 DataChannel open；建连超时 ≥ 30 s；broker/ICE 取自 PairInfo。<b>两个默认值（binary / unreliable）都不能用</b>。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">必须</span>Link v1 行为</h4>
+        <p>首条应用消息发 <code>auth</code> 并采用服务端返回的协商限额；实现 <code>req/res/evt/cancel/ping/pong/goaway/close</code> 与分块收发（整帧 ≤ <code>max_frame_bytes</code>，两级窗口，每 4 块累计 ACK）；浏览器用 <code>bufferedAmount</code> + <code>bufferedamountlow</code> 且监听 <code>close/error</code>；<code>ok:false</code> 映射为错误对象并保留 <code>0/false/""/[]/null</code>；<code>deadline_ms</code> 计时、cancel 传播；batch 按 <code>bid</code> 独立处理；收到 <code>goaway</code> 停止发新请求并排空；只对 <code>retryable:true</code> 的失败退避重试，关闭后清理 pending、重连 + 重认证 + 重订阅。</p>
+      </div>
+    </div>
+
+    <div class="codetitle">调用端 PeerJS 连接模板（按官方 API，参数缺一不可）</div>
+    <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code><span class="cmt">// 浏览器 peerjs.js；Python 调用端对应设置等价参数（serialization=json, reliable=True）</span>
+const conn = peer.connect(pair.peer_id, {
+  label: "kuuki-link/1",     <span class="cmt">// 与 PairInfo.label 一致</span>
+  serialization: "json",     <span class="cmt">// 官方默认是 binary —— 必须显式覆盖</span>
+  reliable: true,            <span class="cmt">// 官方默认是 false —— 必须显式覆盖</span>
+  metadata: { v: 1 }         <span class="cmt">// 仅非敏感版本号；token 只在 DataChannel 内的 auth 发送</span>
+});
+
+conn.on("open", () =&gt; {
+  conn.send({
+    v: 1, k: "auth", id: 1, protocol: 1, token,
+    client: { name: "web", version: "0.1.0" },
+    limits: { max_frame_bytes: 16384 }
+  });
+});
+
+<span class="cmt">// 浏览器背压：发送 chunk.data 前检查本地缓冲；close/error 也要解除等待，不能只等 bufferedamountlow</span>
+function waitDrain(dc, highWater = 262144) {
+  if (dc.bufferedAmount &lt;= highWater) return Promise.resolve();
+  return new Promise((resolve) =&gt; {
+    const done = () =&gt; {
+      dc.removeEventListener("bufferedamountlow", done);
+      dc.removeEventListener("close", done);
+      dc.removeEventListener("error", done);
+      resolve();
+    };
+    dc.addEventListener("bufferedamountlow", done);
+    dc.addEventListener("close", done);
+    dc.addEventListener("error", done);
+  });
+}</code></pre></div>
+  </div>
+</section>
+
+<!-- ===== 10 测试与验收 ===== -->
+<section class="block" id="testing">
+  <div class="sec-head">
+    <span class="sec-num">10</span>
+    <h2>测试与验收</h2>
+    <span class="sub">先离线可复现的契约测试，再真机 broker 自检；v2 新增协商、两级流控、背压、deadline / goaway / batch 用例</span>
+  </div>
+  <div class="panel">
+    <div class="table-wrap">
+      <table class="doc">
+        <thead><tr><th style="width:20%">测试层</th><th style="width:34%">覆盖内容</th><th>通过标准 / 说明</th></tr></thead>
+        <tbody>
+          <tr><td><b>单元测试</b></td><td>房间码生成/规范化、PairInfo、token 校验、协议字段校验；<b>字节预算边界</b>（整帧正好 16 KiB、块 8 KiB、CJK/emoji 多字节不切坏、JSON 转义膨胀自动缩块）、块数/24 MiB 超限、<code>n/bytes/i/upto</code> 校验、两级窗口（单传输 8 块 / 连接 256 KiB）与每 4 块 ACK、error num 映射、batch <code>bid</code> 独立、关闭码。</td><td>纯函数、不联网；每个 chunker/protocol 错误路径都有用例；重组后 JSON 与原消息逐字符一致、累计字节数一致、base64 解码字节一致；同一数据在单帧与分块两条路径结果同构。</td></tr>
+          <tr><td><b>假链路集成</b></td><td>用内存 FakeDataChannel 把两个 Link 背靠背接起来：auth 协商与失败/超时、可靠标志拒绝、req/res（含显式 0/false/空值）、deadline 到期与 cancel 传播、batch 部分失败、流式 evt/cancel、大消息分块 + 两级窗口 + 控制帧优先轮转、慢接收端、<b>模拟 fork 静默丢块</b>、goaway 排空、心跳超时、断线清理与按键释放。</td><td>不依赖 broker 与 peerjs fork；覆盖会话状态机、并发/在途限制、InputCoordinator 释放按键；丢块场景 30 s 内失败且不交付半截结果；控制帧不等 bulk 窗口。</td></tr>
+          <tr><td><b>真实 broker 自检</b></td><td>同机起受控端 PeerJS Transport + 假后端 + 测试调用端，走公开/自建 broker：<code>serialization:"json"</code> + <code>reliable:true</code>、注册、ICE、DataChannel open、auth 协商、ping、大截图（&gt; 阈值）逐字节相同、goaway / 断线重连。</td><td>由新 doctor/selftest 提供；输出注册耗时、ICE 耗时、首包耗时、分块字节比对结果，退出码 0 才算通过；不移动真实鼠标；验证实际 <code>max_frame_bytes</code> 与浏览器 <code>bufferedAmount</code> 行为。</td></tr>
+          <tr><td><b>浏览器调用端背压</b></td><td>在真实 peerjs.js 调用端验证 <code>bufferedAmountLowThreshold</code> / <code>bufferedamountlow</code> 恢复发送；对端在传输中关闭 DataChannel 时等待必须被 <code>close/error</code> 解除。</td><td>慢接收端情况下内存不持续增长；关闭时发送循环能退出，不出现永久挂起。</td></tr>
+          <tr><td><b>跨网 / TURN</b></td><td>两台机器不同 NAT 实测；配置 STUN / TURN；弱网、断网重连、IP 变化后重新建连。</td><td>手动/发布前质检项；记录候选类型（host/srflx/relay）与握手耗时；不进入离线 CI 必跑项。</td></tr>
+          <tr><td><b>打包 / 运维</b></td><td>PyInstaller onedir 包含 peerjs/aiortc/av 等惰性依赖；check_bundle 覆盖 transports/peerjs 模块；doctor 在打包 exe 中可用。</td><td>exe 自检 PASS；不启用 PeerJS 时默认启动不 import 重型依赖。</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="accept" style="margin-top:12px">
+      <div class="acc"><div class="ic">✓</div><div><b>建连与配对</b><span>默认公开 broker 或自建 broker 均可 ready；ready 前不展示配对码；房间码冲突自动换码/明确失败；调用端参数强制 <code>serialization:"json"</code> + <code>reliable:true</code>；PNG/JPG 大响应跨分块逐字节一致。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>协议与协商正确性</b><span>首条非 auth 必拒；auth 返回的限额被调用端采用；显式 0/false/""/[]/null 不被吞；未知版本/畸形 JSON 稳定报 <code>protocol_error</code>（num 13）；batch 单项失败不影响其它项；错误码与其它传输一致。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>分块与两级流控</b><span>超过 8 KiB 自动分块、整帧 ≤ 协商的 16 KiB；单传输 8 块 + 连接 256 KiB 窗口由 ACK 推进；缺块/丢块/超时绝不返回半截结果；单消息 24 MiB 限额生效；慢接收端不崩不 OOM；控制帧不被 bulk 阻塞。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>安全默认</b><span>token 默认必填且自动生成；token 不进 broker URL / metadata / 日志；认证 10 s 超时关闭（close 1008）；多会话不串状态；输入经全局协调器串行。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>背压与公平性</b><span>浏览器 <code>bufferedAmount</code> 高水位会停发并在 <code>bufferedamountlow</code> 恢复，<code>close/error</code> 能解除等待；多个分块消息按帧轮转，不因一条大响应饿死控制帧。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>deadline、取消与优雅关闭</b><span><code>deadline_ms</code> 到期或 <code>cancel</code> 后 handler 被取消、按键/鼠标释放、迟到结果被抑制；服务端关闭先发 <code>goaway</code> 并在时限内排空，再 <code>close 1012/1001</code>；心跳 15 s / 45 s 与关闭码符合约定。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>ICE 与生命周期</b><span>失效网卡的 169.254/fe80 候选被剔除并可观测；DataChannel 异常关闭时清理订阅/在途请求/按键；调用端只对 <code>retryable:true</code> 的失败退避重连重认证，非幂等输入不自动重试；受控端关闭撤销 broker 注册。</span></div></div>
+      <div class="acc"><div class="ic">✓</div><div><b>封装与自检</b><span><code>peerjs</code> 包只出现在 <code>transports/peerjs/link.py</code>；核心/后端/协议层零 peerjs 依赖；打包 exe 可完成 doctor/自检且 check_bundle 覆盖新模块；默认 PeerJS 惰性启动不被破坏。</span></div></div>
+    </div>
+
+    <div class="callout" style="margin-top:12px">
+      <b>旧实现参考读数（仅作选型与预算参考，不是新验收门槛）：</b>2026-09-20 同机两端走公开 broker：broker 注册 ~2 s、ICE 握手 ~13 s、总建连 ~15 s；192,457 B 截图经真实 DataChannel 分块传回逐字节一致；旧 test_remote.py 有 16 项 PeerJS 回环/契约测试；旧默认请求超时 PeerJS 30 s（WS/gRPC 10 s）。
+    </div>
+  </div>
+</section>
+
+<!-- ===== 11 KCP 追加试验 ===== -->
+<section class="block" id="kcp">
+  <div class="sec-head">
+    <span class="sec-num">11</span>
+    <h2>追加试验：内置 KCP 能不能落在 PeerJS 上？</h2>
+    <span class="sub">2026-12-25 按「内置 KCP」要求：核对 PeerJS 两端源码 + 用官方 ikcp 做 192,457 B 封装链路仿真，给出可行边界与接入方式</span>
+  </div>
+  <div class="panel">
+    <div class="callout warn">
+      <b>结论先说：机制上能做到，但不能只改一个 PeerJS 参数就开。</b>KCP 是纯 ARQ，只有在<b>不可靠无序 DataChannel</b> 上才有收益；可是<b>现成 PeerJS（浏览器 <code>peerjs@1.5.5</code> 与仓库内 Python fork）都没有暴露 <code>maxRetransmits</code> / <code>maxPacketLifeTime</code></b>：<code>reliable:false</code> 只把通道设成 <code>ordered=false</code>，SCTP 仍然可靠重传。要用 KCP，必须给<b>两端</b>的 DataChannel 创建参数打补丁（或走自研 signaling + aiortc），并且让 KCP 隧道<b>替换</b> Link v2 的分块 / ACK 层；默认链路继续用 v2 的 <code>reliable:true + chunker</code>，KCP 作为可选 <code>carrier:"kcp/1"</code> 试验 profile，默认关闭。
+    </div>
+
+    <div class="grid3" style="margin-top:12px">
+      <div class="mini-card">
+        <h4><span class="badge do">机制</span>什么时候才该用 KCP</h4>
+        <p>KCP 不负责底层收发，只做 ARQ、选择性重传与快速重传。若底下是可靠有序 DataChannel，SCTP 已经重传并保序，KCP 再重传是<b>双重可靠性 / 双重退避</b>；若只是 PeerJS <code>reliable:false</code> 得到的“无序但仍可靠”通道，SCTP 仍保证所有消息到达，KCP 还会把乱序误判成丢包。<b>只有 <code>ordered:false</code> + <code>maxRetransmits:0</code>（或 <code>maxPacketLifeTime</code>）的 DataChannel 才能让 KCP 真正接管可靠传输。</b></p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge dont">卡点</span>PeerJS 源码限制</h4>
+        <p>浏览器 bundle <code>peerjs@1.5.5</code> 创建通道处：<code>let r={ordered:!!e.reliable}; i=t.createDataChannel(n.label,r)</code>，只传 <code>ordered</code>。Python fork <code>peerjs/negotiator.py:62-63</code> 同样是 <code>createDataChannel(dataConnection.label, ordered=reliable)</code>，<code>peerjs/dataconnection.py:65-67</code> 只保存 <code>reliable</code>。<br><b>可行钩子：</b>底层 aiortc 支持 <code>maxRetransmits</code> / <code>maxPacketLifeTime</code>（<code>aiortc/rtcpeerconnection.py:604-634</code>），所以补丁有落点；但浏览器调用端 PeerJS JS 也必须 fork/patch 或改自研 signaling，单改受控端不够。</p>
+      </div>
+      <div class="mini-card">
+        <h4><span class="badge do">API</span>KCP 自身接入约束</h4>
+        <p>官方 <code>ikcp.c</code> 的 <code>IKCP_WND_RCV=128</code>（第 36 行），<code>ikcp_send</code> 单次调用片段数 ≥128 直接返回 <code>-2</code>（第 518-523 行）：MTU 1200、MSS 1176 时单条消息上限仅 <b>149,352 B</b>，192,457 B 截图一次 <code>ikcp_send</code> 实测失败。接入需 <code>stream=1</code> + 每次 ≤64 KiB 切片 + 应用层 4 B 长度前缀；KCP 本身没有握手 / 加密 / keepalive / 关闭语义，仍由 Link 的 auth / ping / close 负责。</p>
+      </div>
+    </div>
+
+    <div class="codetitle" style="margin-top:14px">如果启用 kcp/1：分层与建连参数（草案，仅 D7 选 B 时实现）</div>
+    <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code><span class="cmt">// 调用端在建连前选定 carrier；不同 carrier 用不同 label，避免建好通道后再回退</span>
+PairInfo.carriers = ["link/1", "kcp/1"]          <span class="cmt">// 默认 link/1；kcp/1 仅当受控端显式开启</span>
+调用端选择 kcp/1 时：
+  label = "kuuki-kcp/1"
+  RTCDataChannel: { ordered: false, maxRetransmits: 0 }   <span class="cmt">// 需要补丁后的 PeerJS JS 或自研 signaling</span>
+
+<span class="cmt">// kcp/1 内部栈</span>
+Link v1 JSON 消息（auth / req / res / evt / ping / close）
+  │ 4 B 大端长度前缀（KCP stream=1 不保留消息边界）
+  ▼
+KCP stream: conv=会话号, mtu=1200, wnd=128,
+            ikcp_nodelay(kcp, 1, 10, 2, 1), nc=1
+  │ 每个 KCP 输出段 → JSON 帧，实测最大 1625 B ≤ 16 KiB
+  ▼
+{"v":1,"k":"kcp","d":"&lt;base64(KCP segment)&gt;"}
+  ▼
+DataChannel { ordered:false, maxRetransmits:0 }</code></pre></div>
+
+    <div class="table-wrap" style="margin-top:12px">
+      <table class="doc">
+        <thead><tr><th style="width:18%">维度</th><th style="width:41%">link/1（v2 默认）</th><th>kcp/1（可选试验）</th></tr></thead>
+        <tbody>
+          <tr><td><b>DataChannel</b></td><td><code>ordered:true</code>，SCTP 可靠有序</td><td><code>ordered:false, maxRetransmits:0</code>（不可靠无序）</td></tr>
+          <tr><td><b>可靠传输</b></td><td>SCTP + Link 分块 ACK / 超时整组失败</td><td>KCP ARQ（UNA + ACK + 选择性 / 快速重传）；<b>停用 chunk.head/data/ack/end</b></td></tr>
+          <tr><td><b>消息边界</b></td><td>JSON 帧天然有边界，按 UTF-8 字节分块</td><td>4 B 长度前缀切 Link 消息；单次 <code>ikcp_send</code> ≤64 KiB，接收端按前缀重组</td></tr>
+          <tr><td><b>流控 / 拥塞</b></td><td>单传输 8 块 + 连接 256 KiB 两级窗口；浏览器 <code>bufferedAmount</code></td><td>KCP <code>wnd=128</code> + 原 <code>max_inflight_requests=32</code> + <code>bufferedAmount</code>；设 <code>nc=1</code> 关掉 KCP 自身拥塞控制，避免与 SCTP 退避叠加；真机需验证 SCTP 仍存在的拥塞控制影响</td></tr>
+          <tr><td><b>心跳 / 关闭</b></td><td>Link ping 15 s / idle 45 s / 标准 close code</td><td>沿用 Link 层 auth / ping / idle / goaway / close；KCP 无握手与关闭语义</td></tr>
+          <tr><td><b>编码开销</b></td><td>Link JSON 字段 base64，约 1.33×</td><td>KCP 段再套 JSON + base64：若 KCP 内层仍是 Link JSON（字段已 base64）→ 约 <b>1.85×</b>；若内层改二进制 Link 帧 → 单层约 <b>1.41×</b>（均以 192,457 B 原始 payload 估算）</td></tr>
+          <tr><td><b>断线恢复</b></td><td>v1 Clean Start=1，断线清会话，不跨重连恢复</td><td>同样不跨重连恢复；KCP <code>conv</code> 仅在当前会话内有效（Snowflake 式跨 carrier 长会话留作后续，不在 v1）</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="sec-head" style="margin-top:22px">
+      <span class="sec-num">试验</span>
+      <h2>192,457 B 封装链路仿真读数</h2>
+      <span class="sub">官方 ikcp + 模拟 PeerJS JSON/base64 帧；每组 5 个种子，共 30 次全部收齐且哈希一致；最大帧 1625 B ≤ 16 KiB</span>
+    </div>
+    <p style="margin:0 0 8px;font-size:13px;color:var(--sub)">设置：payload 192,457 B（与旧截图同尺寸）；MTU 1200（MSS 1176）；<code>ikcp_wndsize(128,128)</code>；<code>ikcp_nodelay(kcp, 1, 10, 2, 1)</code>；1 ms tick；单向基础延迟 20 ms、抖动 0–10 ms；每个 KCP 输出帧按 <code>{"v":1,"k":"kcp","d":"&lt;base64&gt;"}</code>（25 B 信封）计费。<b>unreliable</b> = 随机丢帧（每方向独立丢）；<b>reliable</b> = 丢帧按 200 ms SCTP 式恢复并阻塞同方向后续帧。脚本：<code>docs/experiments/kcp_peerjs_sim.c</code>。</p>
+    <div class="table-wrap">
+      <table class="doc">
+        <thead><tr><th>通道 / 丢包</th><th>完成耗时中位（范围）</th><th>PUSH 帧中位</th><th>KCP 重传 PUSH 中位</th><th>线上字节中位</th><th>相对 payload</th></tr></thead>
+        <tbody>
+          <tr><td><b>clean</b> · 0%</td><td>183 ms</td><td>164</td><td>0</td><td>271,365 B</td><td>1.41×</td></tr>
+          <tr><td><b>unreliable</b> · 0%（仅抖动乱序）</td><td>187 ms</td><td>167</td><td>3（均值 2.8）</td><td>276,379 B</td><td>1.44×</td></tr>
+          <tr><td><b>unreliable</b> · 3%</td><td>306 ms（232–337）</td><td>178</td><td>14</td><td>294,407 B</td><td>1.53×</td></tr>
+          <tr><td><b>unreliable</b> · 10%</td><td>314 ms（296–392）</td><td>199</td><td>35</td><td>328,817 B</td><td>1.71×</td></tr>
+          <tr><td><b>unreliable</b> · 20%</td><td>583 ms（441–1846）</td><td>212</td><td>48</td><td>350,014 B</td><td>1.82×</td></tr>
+          <tr><td><b>reliable-ordered</b> · 3% + 200 ms 阻塞</td><td>561 ms（368–684）</td><td>292</td><td>128</td><td>483,529 B</td><td><b>2.51×</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout" style="margin-top:10px">
+      <b>读数怎么用：</b>① 在不可靠无序通道上，KCP 用 8.3 倍于原始丢包率的重传（3% 丢包 → 14 个重传 PUSH）把 192 KB 在 306 ms 内收齐，机制可行；② 0% 丢包但有 10 ms 抖动时，KCP 的 <code>fastresend=2</code> 把乱序误判成丢包，产生 3 个无谓重传——若将来真做 kcp/1，需要把乱序感知/重排窗口纳入调参，不能只抄极速模式；③ <b>把 KCP 叠在可靠有序通道上最差</b>：仅 3% 的 200 ms SCTP 阻塞就触发 128 次 KCP 重传、流量 2.51×、耗时 561 ms（比不可靠 3% 的 306 ms 更慢）——这正是不能把 KCP“硬塞”进 stock PeerJS reliable DataChannel 的实测依据。④ 该仿真为单进程 C 环回，不含 broker / ICE / DTLS 握手与真实 SCTP 拥塞控制，不能替代真实浏览器 ↔ aiortc 回环验证。
+    </div>
+
+    <div class="grid2" style="margin-top:12px">
+      <div class="mini-card">
+        <h4>真实先例：Snowflake 的 KCP + smux</h4>
+        <p>Snowflake 论文（bamsoftware）在 WebRTC DataChannel 上放 <b>KCP + smux</b> 作为持久内层会话，用来跨临时代理切换保持不丢不重；文中说明目前用可靠有序 DataChannel，但<b>计划切换为 unreliable unordered DataChannel</b>（更贴合其 datagram 型 Turbo Tunnel 层）。本项目的浏览器 ↔ 受控端是端到端 DTLS，不需要再叠一层加密；但“KCP 只在不可靠通道上才有意义”和“单流 KCP 的 HoL 仍需多 conv/smux 缓解”这两条结论一致。</p>
+      </div>
+      <div class="mini-card">
+        <h4>内置方式与触发条件</h4>
+        <p><b>默认：</b>不引入 KCP 依赖，继续 <code>link/1</code>。<b>仅当 D7 选 B 且满足以下之一才开：</b>D1 改走自研 signaling + aiortc（能直接传 <code>ordered:false, maxRetransmits:0</code>）；或接受 fork <code>peerjs@1.5.5</code> 与 Python fork 两端 negotiator，打补丁支持 partial reliability。受控端侧把 <code>kcp/1</code> 实现收在 <code>transports/peerjs/</code> 内，不影响核心 Router / 其它传输。</p>
+      </div>
+    </div>
+
+    <div class="codetitle" style="margin-top:14px">复现实验（WSL / Linux，gcc；不安装本地 Go 工具链）</div>
+    <div class="codeblock"><button class="copybtn" type="button">复制</button><pre><code># 1) 取官方 ikcp（MIT）；GitHub raw 在部分网络会 reset，这里用 jsDelivr 镜像
+curl -L -o ikcp.c https://fastly.jsdelivr.net/gh/skywind3000/kcp@master/ikcp.c
+curl -L -o ikcp.h https://fastly.jsdelivr.net/gh/skywind3000/kcp@master/ikcp.h
+
+# 2) 编译并运行（脚本在仓库 docs/experiments/kcp_peerjs_sim.c）
+gcc -O2 -o kcp_sim kcp_peerjs_sim.c ikcp.c && ./kcp_sim
+
+<span class="cmt">// 输出列：mode,loss,seed,run,ok,send_ret,elapsed_ms,push_frames,retrans_pushes,wire_bytes,total_frames,acks,drops,stalls,max_frame</span></code></pre></div>
+
+    <div class="callout" style="margin-top:10px">
+      <b>本轮 KCP 追加试验的依据：</b>
+      <a href="https://github.com/skywind3000/kcp" target="_blank" rel="noopener">skywind3000/kcp（ikcp.c / ikcp.h，MIT）</a> ·
+      <a href="https://www.bamsoftware.com/papers/snowflake/" target="_blank" rel="noopener">Snowflake 论文（KCP + smux over WebRTC DataChannel）</a> ·
+      <a href="https://datatracker.ietf.org/doc/rfc8831/" target="_blank" rel="noopener">RFC 8831（WebRTC Data Channels）</a> ·
+      <a href="https://datatracker.ietf.org/doc/rfc8832/" target="_blank" rel="noopener">RFC 8832（DCEP，可靠/部分可靠与有序/无序组合）</a> ·
+      <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/createDataChannel" target="_blank" rel="noopener">MDN createDataChannel（maxRetransmits / maxPacketLifeTime）</a> ·
+      仓库内源码：<code>peerjs/negotiator.py:39-64</code>、<code>peerjs/dataconnection.py:65-67</code>、<code>peerjs/peer.py:33-39,343-379</code>、<code>.venv-win/Lib/site-packages/aiortc/rtcpeerconnection.py:604-634</code>；浏览器 bundle <code>peerjs@1.5.5</code>（jsDelivr）。
+    </div>
+  </div>
+</section>
+
+<!-- ===== 12 模块与信道承载 ===== -->
+<section class="block" id="carriers">
+  <div class="sec-head">
+    <span class="sec-num">12</span>
+    <h2>模块与信道承载：时序甘特图</h2>
+    <span class="sub">Broker 只传会合信令；DataChannel 承载全部模块的 Link v1 帧；时间轴为逻辑阶段，不是真实耗时</span>
+  </div>
+
+  <div class="grid2">
+    <div class="mini-card">
+      <h4><span class="badge" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe">1</span>PeerJS Broker（WSS 信令）</h4>
+      <p>Peer ID 注册、metadata <code>{v:1}</code>、SDP offer/answer、ICE 候选。不承载业务数据，token 不经过 broker；TURN 只中继加密后的 DTLS/SCTP。</p>
+    </div>
+    <div class="mini-card">
+      <h4><span class="badge" style="background:#ecfeff;color:#155e75;border:1px solid #67e8f9">2</span>WebRTC DataChannel（业务数据面）</h4>
+      <p><code>serialization:"json"</code> + <code>reliable:true</code> + <code>label:"kuuki-link/1"</code>；所有模块共用一条 DataConnection，控制帧优先、分块按 cid 轮转。</p>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <div class="sec-head" style="margin-bottom:8px">
+      <span class="sec-num">12.1</span>
+      <h2 style="font-size:17px">模块 ↔ 信道承载对应</h2>
+      <span class="sub">是否分块只看逻辑消息序列化后的大小（&gt; 8 KiB），与模块无关</span>
+    </div>
+    <div class="table-wrap">
+      <table class="doc">
+        <thead><tr><th>层 / 模块</th><th>主要消息</th><th>信道上承载什么</th><th>大小与分块特点</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>公共信道层</b><br><small style="color:var(--muted)">所有模块共用</small></td>
+            <td class="mono">auth/res · req/res · evt · cancel · ping/pong · goaway · close · chunk.*</td>
+            <td>认证与会话（首条 auth，10s 超时）；协议版本与限额协商；请求/响应关联（单 op 或 batch）；事件流；取消、保活、停机排空、关闭；大消息分块/ACK 包装。</td>
+            <td>单帧 ≤ 16 KiB；单 cid 窗口 8 块、整连接 256 KiB；单条逻辑消息 ≤ 24 MiB；控制帧优先。</td>
+          </tr>
+          <tr>
+            <td><b>screen</b><br><small style="color:var(--muted)">截屏原语模块</small></td>
+            <td class="mono">screen.screenshot / stream / size / monitors</td>
+            <td><code>req</code> 传 region、format、quality、monitor、max_width 等；<code>res</code> 返回帧元数据 + <code>image_b64</code>；流式用 <code>evt{stream,seq,data.image_b64}</code>。</td>
+            <td>流量最大；PNG/JPEG 只能 base64 后作为 JSON 字符串走 chunk；流帧背压丢旧帧、<code>seq</code> 留缺口，不半途丢 cid。</td>
+          </tr>
+          <tr>
+            <td><b>mouse</b><br><small style="color:var(--muted)">鼠标原语模块</small></td>
+            <td class="mono">mouse.position / move / click / down / up / scroll / drag</td>
+            <td>坐标、按键、时长、滚动量、执行结果等小 JSON <code>req/res</code>。</td>
+            <td>通常单帧、不触发分块；实时性最敏感；<code>cancel</code> 或断线必须释放按下的鼠标键。</td>
+          </tr>
+          <tr>
+            <td><b>keyboard</b><br><small style="color:var(--muted)">键盘原语模块</small></td>
+            <td class="mono">keyboard.type / key / chord / hold / check / paste</td>
+            <td>文本、键名、组合键、<code>hold_ms</code>；<code>keyboard.paste</code> 是复合 op：先调 clipboard 写入，再发 Ctrl/Cmd+V。</td>
+            <td>小帧为主；超长文本 <code>args</code> &gt; 8 KiB 时同样走 chunk；无图片。</td>
+          </tr>
+          <tr>
+            <td><b>clipboard</b><br><small style="color:var(--muted)">剪贴板原语模块</small></td>
+            <td class="mono">clipboard.get_text / set_text / clear / snapshot / restore</td>
+            <td>剪贴板 UTF-16 文本及快照，放在 <code>args/result</code> 的 JSON 字符串里；不负责模拟按键。</td>
+            <td>长文本自动 chunk；<code>keyboard.paste</code> 的可选 restore 调用其快照原语；失败有界兜底。</td>
+          </tr>
+          <tr>
+            <td><b>tools</b><br><small style="color:var(--muted)">工具模块</small></td>
+            <td class="mono">OCR / find_text / click_text / window.list / focus / notify / calibrate / vision / accessibility.tree</td>
+            <td>OCR 行/词坐标、窗口列表、UIA 控件树（control_type/name/automation_id/rect/patterns）等 JSON；<code>click_text</code> 组合 screen + mouse，校准组合 screen + mouse + vision。</td>
+            <td>OCR/窗口/UIA 树可能较大，&gt; 8 KiB 自动 chunk；UIA 不可用或树为空返回能力状态，由截图 + OCR/视觉兜底。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn"><b>KCP 边界：</b>启用可选 <code>carrier:"kcp/1"</code> 时由 KCP 接管可靠传输，<code>chunk.head/data/ack/end</code> 分块层停用，不能与默认 <code>link/1</code> 分块叠加。</div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <div class="sec-head" style="margin-bottom:8px">
+      <span class="sec-num">12.2</span>
+      <h2 style="font-size:17px">时序甘特图：从注册到并发业务</h2>
+      <span class="sub">横向为逻辑时间阶段 T0–T13；同一行可并行；颜色对应模块</span>
+    </div>
+    <div class="gantt-scroll">
+      <div class="gantt">
+        <div class="g-row g-head">
+          <div class="g-label">泳道 / 阶段 <small>logical timeline</small></div>
+          <div class="g-track g-axis">
+            <span>T0 启动</span><span>T1 注册</span><span>T2 信令</span><span>T3 DC</span><span>T4 auth</span><span>T5 请求</span><span>T6 分块</span><span>T7 ACK</span><span>T8 推流</span><span>T9 小命令</span><span>T10 大结果</span><span>T11 取消/恢复</span><span>T12 排空</span><span>T13 关闭</span>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">Broker 信令<small>WSS · 不含业务数据</small></div>
+          <div class="g-track">
+            <div class="g-bar b-broker" style="grid-column:1 / span 3">Peer ID 注册 + metadata + SDP/ICE 交换；ready 后才展示 PairInfo/房间码</div>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">Link 控制帧<small>auth / ping / cancel / close</small></div>
+          <div class="g-track">
+            <div class="g-bar b-control" style="grid-column:4 / span 2">auth → res（10s，协商 session + max_frame_bytes + 两级窗口）</div>
+            <div class="g-bar b-control" style="grid-column:7 / span 3">ping / pong 保活（空闲 15s，45s 无有效帧断开）</div>
+            <div class="g-bar b-control" style="grid-column:11 / span 3">cancel / goaway 排空 / close 1001·1012</div>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">screen<small>截屏与画面流</small></div>
+          <div class="g-track">
+            <div class="g-bar b-screen" style="grid-column:5 / span 1">screenshot req</div>
+            <div class="g-bar b-screen" style="grid-column:6 / span 3">chunk.head → chunk.data… → chunk.ack → chunk.end → res（image_b64）</div>
+            <div class="g-bar b-screen" style="grid-column:9 / span 3">evt stream（seq + image_b64）+ 背压丢旧帧</div>
+            <div class="g-bar b-screen" style="grid-column:12 / span 1">unwatch</div>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">mouse<small>鼠标原语</small></div>
+          <div class="g-track">
+            <div class="g-bar b-mouse" style="grid-column:5 / span 2">click req / res（小 JSON）</div>
+            <div class="g-bar b-mouse" style="grid-column:10 / span 4">并发 move/click/scroll（控制帧优先、不触发 chunk）</div>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">keyboard<small>键盘原语</small></div>
+          <div class="g-track">
+            <div class="g-bar b-keyboard" style="grid-column:10 / span 2">type / chord req/res</div>
+            <div class="g-bar b-keyboard" style="grid-column:12 / span 2">paste → clipboard + Ctrl/Cmd+V</div>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">clipboard<small>剪贴板原语</small></div>
+          <div class="g-track">
+            <div class="g-bar b-clipboard" style="grid-column:10 / span 2">set_text（&gt;8KiB → chunk）</div>
+            <div class="g-bar b-clipboard" style="grid-column:12 / span 2">snapshot / restore</div>
+          </div>
+        </div>
+
+        <div class="g-row">
+          <div class="g-label">tools<small>工具模块</small></div>
+          <div class="g-track">
+            <div class="g-bar b-tools" style="grid-column:6 / span 4">UIA accessibility.tree / OCR res（JSON → chunk）</div>
+            <div class="g-bar b-tools" style="grid-column:10 / span 2">window / find_text / click_text</div>
+            <div class="g-bar b-tools" style="grid-column:12 / span 2">notify / focus 结果</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="gantt-key">
+      <span><i style="background:#f3e8ff;border-color:#d8b4fe"></i>Broker / tools</span>
+      <span><i style="background:#ecfeff;border-color:#67e8f9"></i>Link 控制帧</span>
+      <span><i style="background:#dbeafe;border-color:#93c5fd"></i>screen</span>
+      <span><i style="background:#ccfbf1;border-color:#5eead4"></i>mouse</span>
+      <span><i style="background:#e0e7ff;border-color:#a5b4fc"></i>keyboard</span>
+      <span><i style="background:#fce7f3;border-color:#f9a8d4"></i>clipboard</span>
+    </div>
+    <div class="callout"><b>阅读顺序：</b>T0–T3 先在 broker 完成注册与 SDP/ICE 并打开 DataChannel（仅信令）；T4 在 DataChannel 内完成 auth 与限额协商；T5 起进入业务并发：screen 大图走分块两级窗口与 ACK，mouse/keyboard 小帧保持优先，clipboard 长文本与大 JSON 工具结果按 8 KiB 阈值透明分块；T11–T13 处理 cancel、剪贴板恢复、goaway 排空与 close。时间轴只表示先后与并行关系，不代表真实耗时。</div>
+  </div>
+</section>
+
+<!-- ===== 13 待拍板 ===== -->
+<section class="block" id="decisions">
+  <div class="sec-head">
+    <span class="sec-num">13</span>
+    <h2>待拍板与实施顺序</h2>
+    <span class="sub">下面默认值按「马上能落地、且不把 fork 的坑带进核心」来选；v2 已按成熟协议校准默认参数，v3 追加 D7（KCP 是否启用）</span>
+  </div>
+  <div class="grid2">
+    <div class="decision">
+      <div class="dq"><span class="qn">D1</span>PeerJS 运行时：继续复用 Python fork，还是现在就自研 signaling + 原生二进制？</div>
+      <p class="rec"><b>建议（暂时）：</b>继续用现成 Python <code>peerjs</code> fork，但<b>全部隔离在 <code>link.py</code></b>：JSON-only 用 base64；分块按整帧 UTF-8 字节（16 KiB 帧 / 8 KiB 块）+ 两级窗口 + 应用 ACK 消化；要求调用端 <code>serialization:"json"</code> + <code>reliable:true</code>；后续若需要原生二进制或更高性能，只替换 Link 实现，不动协议、会话与核心。</p>
+      <p class="alt">备选：现在用 <code>websockets</code> + <code>aiortc</code> 自己实现 PeerJS 信令与原生二进制 DataChannel —— 长期更干净，但要重做与浏览器 peerjs.js 的互通验证，工期与风险明显更高。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D2</span>房间码与 Peer ID 规则怎么定？</div>
+      <p class="rec"><b>建议：</b>8 位、31 字符表、展示分组 <code>XXXX-XXXX</code>（连字符不参与 ID）；Peer ID <code>kuuki-agent-&lt;ROOM&gt;</code>；旧 5 位 <code>kuuki-mouse-</code> 不保留。</p>
+      <p class="alt">备选：6 位房间码（更短但熵降到约 31<sup>6</sup>≈8.9×10<sup>8</sup>，冲突与被猜风险更高）。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D3</span>认证默认与二维码是否带 token？</div>
+      <p class="rec"><b>建议：</b>token 默认必须（未提供时自动生成 128-bit，随进程或配置固定）；配对 URI/二维码默认带 token（<code>token_in_pairing:true</code>），并提供隐藏 token 的选项和重启轮换方式。</p>
+      <p class="alt">备选：二维码只带房间码，token 必须手动输入（泄露风险最低，但手机扫码配对多一步）。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D4</span>分块与窗口参数就用页面默认值吗？</div>
+      <p class="rec"><b>建议：</b>沿用 v2 默认：<code>max_frame_bytes=16 KiB</code>（协商）/ <code>chunk_threshold_bytes=8 KiB</code> / <code>chunk_bytes=8 KiB</code> UTF-8 字节 / 单传输 <code>8 块</code> + 连接 <code>256 KiB</code> 两级窗口 / 每 <code>4 块</code>累计 ACK / 24 MiB 上限 / 4096 块 / 4 组待重组 / 30 s 超时；全部可配置，默认值先实现并压测。</p>
+      <p class="alt">备选：块增大到 12 KiB 可减少块数，但整帧更接近 16 KiB 上限、跨浏览器风险更高；块减小到 4 KiB 更保守但 ACK/包装开销更大。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D5</span>同时允许多少控制端会话？</div>
+      <p class="rec"><b>建议：</b>默认最多 4 个已认证会话，共享全局 <code>InputCoordinator</code>（真实输入串行/互斥）；v1 明确 <b>Clean Start=1 + Session Expiry=0</b>，断线清会话、不做跨重连的请求恢复与流续传；重连重新 auth + 重新订阅。</p>
+      <p class="alt">备选：同时只允许 1 个控制会话独占（实现更简单，但调试/多设备切换不便）。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D6</span>控制端页面的 PeerJS 互通由谁验证？</div>
+      <p class="rec"><b>建议：</b>本分支只实现并验证受控端 + 一个最小测试调用端（假后端/Node 或 Python 均可）；真正 Web/CLI 控制端另分支实现时以本页 PairInfo 与 Link v1 为契约做联调。</p>
+      <p class="alt">备选：先在受控端分支内带一个最小可用的浏览器测试页（仅用于验证，不作为正式控制端 UI）。</p>
+    </div>
+    <div class="decision">
+      <div class="dq"><span class="qn">D7</span>是否内置 KCP 作为可选的 <code>kcp/1</code> 隧道？</div>
+      <p class="rec"><b>建议（先保留为可选试验，默认关闭）：</b>只有满足以下之一才实现：D1 改走自研 signaling + aiortc（可直接创建 <code>ordered:false, maxRetransmits:0</code>），或接受同时 fork <code>peerjs@1.5.5</code> 与 Python fork 两端 negotiator。实现时用 <code>label:"kuuki-kcp/1"</code>、PairInfo 的 <code>carriers</code> 预先选路，KCP stream=1 + 4 B 长度前缀，<b>停用 Link 分块/ACK</b>，优先让 KCP 内层走二进制 Link 帧避免二次 base64；不满足条件就保持 <code>link/1</code>，不引入 KCP 依赖。</p>
+      <p class="alt"><b>反例依据：</b>把 KCP 硬叠在 stock PeerJS 可靠有序通道上，仿真里 3% 阻塞场景触发 128 次重传、2.51× 流量、561 ms，反而比不可靠通道同丢包率的 306 ms 更慢；因此“只加协议配置、不改通道参数”的 KCP 内置方案不成立。</p>
+    </div>
+  </div>
+
+  <div class="sec-head" style="margin-top:24px">
+    <span class="sec-num">→</span>
+    <h2>PeerJS 部分实施顺序</h2>
+    <span class="sub">按依赖递增：纯逻辑 → 假链路 → 真实 broker → 打包</span>
+  </div>
+  <div class="phases">
+    <div class="phase">
+      <div class="pid">PEERJS-P0</div>
+      <h4>协议与分块内核</h4>
+      <ul>
+        <li><code>protocol.py</code> + <code>chunker.py</code> + <code>pairing.py</code></li>
+        <li>Link v1 消息校验（含 goaway/close/error num）、房间码/token/PairInfo</li>
+        <li>字节预算分块、两级窗口、每 4 块 ACK、超时/限额单元测试</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>不联网单元测试全绿；边界与错误路径全覆盖</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PEERJS-P1</div>
+      <h4>Adapter 与假链路集成</h4>
+      <ul>
+        <li><code>link.py</code> 发送调度器（控制优先/轮转）+ FakeDataChannel</li>
+        <li><code>session.py</code>：auth 协商、deadline/cancel、req/res、evt 流、goaway 排空</li>
+        <li><code>adapter.py</code> 生命周期、多会话、拒绝 reliable=false</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>假链路集成测试全绿；丢块/背压/取消/清理可验证</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PEERJS-P2</div>
+      <h4>真实 broker 自检</h4>
+      <ul>
+        <li>接 PeerJS fork + broker ready + ICE 候选过滤</li>
+        <li>测试调用端显式 serialization=json / reliable=true；验证协商限额</li>
+        <li>同机真实 broker 自检：注册/ICE/auth/ping/大截图逐字节一致</li>
+        <li>输出注册/握手/首包耗时</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>真实 broker 自检 PASS；192KB+ 截图分块回传一致</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PEERJS-P3</div>
+      <h4>重连、自建与打包收口</h4>
+      <ul>
+        <li>心跳/空闲超时、goaway 排空、关闭码、故障提示、日志脱敏</li>
+        <li>浏览器 bufferedAmount 背压对照验证（最小测试页/Node 测试端）</li>
+        <li>自建 broker / STUN / TURN 配置验证；doctor + PyInstaller/check_bundle 适配</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>exe doctor PASS；故障矩阵逐项演练通过</div>
+    </div>
+    <div class="phase">
+      <div class="pid">PEERJS-P4（可选）</div>
+      <h4>KCP 隧道试验 profile（仅 D7 选 B 时）</h4>
+      <ul>
+        <li>补丁/替换两端 DataChannel 创建参数：<code>ordered:false, maxRetransmits:0</code>，新增 <code>kuuki-kcp/1</code> label 与 PairInfo <code>carriers</code> 选路</li>
+        <li>KCP <code>stream=1</code> + 64 KiB send slice + 4 B 长度前缀；<code>kcp/1</code> 下停用 <code>chunk.head/data/ack/end</code>，保留 auth / ping / close</li>
+        <li>与 <code>link/1</code> 做真实浏览器 ↔ aiortc 回环对照：0/3/10% 丢包、乱序、单帧 ≤16 KiB、无二次 base64</li>
+      </ul>
+      <div class="gate"><b>Gate：</b>真实回环通过且不劣于 link/1；若只能使用可靠通道或需二次 base64 则取消本阶段</div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>kuuki-mouse PeerJS 互联方案 · 全新设计 v3.1（成熟协议定稿 + KCP 追加试验 + 模块信道时序甘特图） · 2026-12-25 · 仅受控端范围</span>
+  <span>依据：MDN / PeerJS / RFC 8841 · 9000 · 9113 · 4254 · 6455 / OASIS MQTT 5 / gRPC / JSON-RPC 2.0 / skywind3000/kcp / Snowflake 论文 / RFC 8831 · 8832；旧实现参考：<code>remote/peerjs_server.py</code>、<code>peerjs_client.py</code>、<code>ice.py</code>、<code>docs/peerjs-analysis.md</code> @ <code>12b3b72</code>（不构成兼容约束）</span>
+</footer>
+
+</main>
+
+<script>
+// 给每个代码块加复制按钮行为（纯原生）
+document.querySelectorAll('.copybtn').forEach(btn => {
+  btn.addEventListener('click', async () => {
+    const pre = btn.parentElement.querySelector('pre');
+    if (!pre) return;
+    const text = pre.innerText;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      const old = btn.textContent;
+      btn.textContent = '已复制';
+      setTimeout(() => { btn.textContent = old; }, 1200);
+    } catch (e) {
+      btn.textContent = '复制失败';
+      setTimeout(() => { btn.textContent = '复制'; }, 1200);
+    }
+  });
+});
+</script>
+</body>
+</html>

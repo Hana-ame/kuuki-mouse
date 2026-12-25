@@ -77,12 +77,29 @@ def test_multi_source_registry_peerjs_preferred_ws_retained_alpha_added():
     assert desc["sources"]["alpha"]["enabled"] is True
     assert "link/1" in desc["protocols"] and "chunk/1" in desc["protocols"]
     assert "legacy/peerjs" in desc["protocols"]
+    # disabled source refuses channels/ingest until explicitly enabled
+    try:
+        ingress.open_channel("ws", "w-blocked")
+        assert False, "disabled source must not open a channel"
+    except RuntimeError:
+        pass
+    try:
+        ingress.ingest(IngressPacket("ws", "w-blocked", {"v": 1, "k": "ping"}))
+        assert False, "disabled source must not ingest"
+    except RuntimeError:
+        pass
+    # preferred flag can be downgraded explicitly (no sticky or)
+    ingress.register_source("alpha", preferred=True)
+    ingress.register_source("alpha", preferred=False)
+    assert ingress.describe()["sources"]["alpha"]["preferred"] is False
 
 
 def test_ingest_from_peerjs_ws_and_alpha_feeds_same_classifier():
     async def go():
         rt = _runtime()
         ingress = MultiSourceIngress(rt.router, rt.coordinator, token="tok", token_required=True)
+        # WS is retained but disabled by default; enable explicitly for this test.
+        ingress.register_source("ws", enabled=True)
 
         # 1) peerjs source: auth through ingress.ingest(auto channel with noop send)
         p_ch = ingress.ingest(IngressPacket("peerjs", "p1", {
@@ -154,6 +171,7 @@ def test_ws_source_parse_invalid_json_and_classifier_stats():
     async def go():
         rt = _runtime()
         ingress = MultiSourceIngress(rt.router, rt.coordinator, token="tok")
+        ingress.register_source("ws", enabled=True)
         sent = []
 
         async def send(obj):
@@ -179,6 +197,7 @@ def test_ws_ingress_source_can_authenticate_and_request_without_http_server():
     async def go():
         rt = build_runtime()
         ingress = MultiSourceIngress(rt.router, rt.coordinator, token="tok")
+        ingress.register_source("ws", enabled=True)
         sent = []
 
         async def send(obj):

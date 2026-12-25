@@ -184,6 +184,87 @@
     }
   }
 
+  function dialHost(peer) {
+    if (state.peer !== peer || state.conn) return;
+    setStatus('PeerJS 已就绪，正在连接电脑…');
+    let conn;
+    try {
+      conn = peer.connect(`${PEER_PREFIX}-${state.room}`, {
+        serialization: 'json', reliable: true, metadata: { role: 'pad' },
+      });
+    } catch (err) { scheduleReconnect(); return; }
+    state.conn = conn;
+
+    conn.on('open', () => {
+      if (state.conn !== conn) return;
+      setStatus('已连上，正在认证…');
+      const id = ++state.seq;
+      const authFrame = {
+        v: 1, k: 'auth', id, protocol: 1, token: state.token,
+        client: { name: 'web-pad', version: '0.2.0' },
+        limits: { max_frame_bytes: 131072 },
+      };
+      const timer = setTimeout(() => {
+        if (state.pending.has(id)) {
+          state.pending.delete(id);
+          toast('认证超时', true);
+          try { conn.close(); } catch {}
+        }
+      }, 10000);
+      state.pending.set(id, {
+        timer,
+        resolve: (result) => {
+          state.authed = true;
+          state.session = (result && result.session) || '';
+          state.server = (result && result.server) || null;
+          state.reconnectMs = 600;
+          state.stoppedReconnect = false;
+          setDot('on');
+          setStatus(`已连接 · 会话 ${state.session}`);
+          refreshScreenInfo();
+        },
+        reject: (err) => {
+          const code = err && err.error && err.error.code;
+          setDot('off'); setStatus('认证失败');
+          if (code === 'unauthorized') {
+            state.stoppedReconnect = true;
+            showBanner('认证失败：token 不正确或已过期。请重新扫描电脑终端/二维码里的最新配对地址。');
+          } else toast(err.message || '认证失败', true);
+        },
+      });
+      if (!peerSend(authFrame)) {
+        clearTimeout(timer);
+        state.pending.delete(id);
+        toast('发送认证失败', true);
+      }
+    });
+
+    conn.on('data', (data) => {
+      if (state.conn !== conn) return;
+      const msg = feedChunk(data);
+      if (msg) handleFrame(msg);
+    });
+
+    const onGone = () => {
+      if (state.conn !== conn) return;
+      state.authed = false;
+      rejectPending('连接断开');
+      resetDragUI();
+      state.conn = null;
+      if (state.serverClose && state.serverClose.code === 1008) state.stoppedReconnect = true;
+      if (state.stoppedReconnect) {
+        setDot('off');
+        if (!state.serverClose || state.serverClose.code !== 1008) setStatus('已断开');
+        return;
+      }
+      setDot('warn');
+      setStatus('连接断开，重连中…');
+      scheduleReconnect();
+    };
+    conn.on('close', onGone);
+    conn.on('error', onGone);
+  }
+
   function connect() {
     if (state.stoppedReconnect) return;
     if (!state.room) {
@@ -210,93 +291,17 @@
 
     peer.on('open', () => {
       if (state.peer !== peer) return;
-      setStatus('PeerJS 已就绪，正在连接电脑…');
-      let conn;
-      try {
-        conn = peer.connect(`${PEER_PREFIX}-${state.room}`, {
-          serialization: 'json', reliable: true, metadata: { role: 'pad' },
-        });
-      } catch (err) { scheduleReconnect(); return; }
-      state.conn = conn;
-
-      conn.on('open', () => {
-        if (state.conn !== conn) return;
-        setStatus('已连上，正在认证…');
-        const id = ++state.seq;
-        const authFrame = {
-          v: 1, k: 'auth', id, protocol: 1, token: state.token,
-          client: { name: 'web-pad', version: '0.2.0' },
-          limits: { max_frame_bytes: 131072 },
-        };
-        const timer = setTimeout(() => {
-          if (state.pending.has(id)) {
-            state.pending.delete(id);
-            toast('认证超时', true);
-            try { conn.close(); } catch {}
-          }
-        }, 10000);
-        state.pending.set(id, {
-          timer,
-          resolve: (result) => {
-            state.authed = true;
-            state.session = (result && result.session) || '';
-            state.server = (result && result.server) || null;
-            state.reconnectMs = 600;
-            state.stoppedReconnect = false;
-            setDot('on');
-            setStatus(`已连接 · 会话 ${state.session}`);
-            refreshScreenInfo();
-          },
-          reject: (err) => {
-            const code = err && err.error && err.error.code;
-            setDot('off'); setStatus('认证失败');
-            if (code === 'unauthorized') {
-              state.stoppedReconnect = true;
-              showBanner('认证失败：token 不正确或已过期。请重新扫描电脑终端/二维码里的最新配对地址。');
-            } else toast(err.message || '认证失败', true);
-          },
-        });
-        if (!peerSend(authFrame)) {
-          clearTimeout(timer);
-          state.pending.delete(id);
-          toast('发送认证失败', true);
-        }
-      });
-
-      conn.on('data', (data) => {
-        if (state.conn !== conn) return;
-        const msg = feedChunk(data);
-        if (msg) handleFrame(msg);
-      });
-
-      const onGone = () => {
-        if (state.conn !== conn) return;
-        state.authed = false;
-        rejectPending('连接断开');
-        resetDragUI();
-        state.conn = null;
-        if (state.serverClose && state.serverClose.code === 1008) state.stoppedReconnect = true;
-        if (state.stoppedReconnect) {
-          setDot('off');
-          if (!state.serverClose || state.serverClose.code !== 1008) setStatus('已断开');
-          return;
-        }
-        setDot('warn');
-        setStatus('连接断开，重连中…');
-        scheduleReconnect();
-      };
-      conn.on('close', onGone);
-      conn.on('error', onGone);
+      dialHost(peer);
     });
 
     peer.on('error', (err) => {
       if (state.peer !== peer) return;
       const type = (err && err.type) || '';
       if (type === 'peer-unavailable') {
-        // 电脑端还没注册/已离线：保留信令，稍后重试连接
+        // 电脑端还没注册/已离线：保留当前信令 Peer 与 peer id，只重试.connect()
         state.lastPeerError = type;
         setDot('warn'); setStatus('等待电脑端上线（PeerJS 房间未找到）…');
-        scheduleReconnect();
+        scheduleReconnect(true);
         return;
       }
       state.lastPeerError = type || String(err);
@@ -316,12 +321,20 @@
     });
   }
 
-  function scheduleReconnect() {
+  function scheduleReconnect(keepPeer = false) {
     if (state.stoppedReconnect) return;
+    if (keepPeer) state.reconnectKeepPeer = true;
     clearTimeout(state.reconnectTimer);
     const delay = state.reconnectMs;
     state.reconnectMs = Math.min(8000, Math.round(state.reconnectMs * 1.6));
     state.reconnectTimer = setTimeout(() => {
+      const keep = state.reconnectKeepPeer;
+      state.reconnectKeepPeer = false;
+      if (keep && state.peer && !state.peer.destroyed && state.peer.open) {
+        state.conn = null;
+        dialHost(state.peer);
+        return;
+      }
       cleanupTransport();
       connect();
     }, delay);
@@ -454,6 +467,19 @@
   pad.addEventListener('pointerup', onPadUp);
   pad.addEventListener('pointercancel', onPadUp);
   pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  function cancelPadGesture() {
+    pointers.clear();
+    gesture = null;
+    pendingMoveX = 0; pendingMoveY = 0;
+    pad.classList.remove('active');
+  }
+  window.addEventListener('blur', cancelPadGesture);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) cancelPadGesture();
+    });
+  }
 
   $('padSensitivity').addEventListener('input', (e) => {
     padSens = Number(e.target.value) / 100;

@@ -98,6 +98,8 @@ class PeerJsPadTransport:
         self._peer = self._build_peer()
         await self._peer.start()
         self._started = True
+        # Avoid printing a ready URL / QR before registration actually succeeds.
+        await self.wait_ready(timeout=20.0)
 
     def _on_open(self, peer_id: Any = None) -> None:
         log.info("PeerJS 主机已注册: %s (公开 broker)", peer_id or self.peer_id)
@@ -109,7 +111,10 @@ class PeerJsPadTransport:
         if self._closing or self._peer_factory is not None:
             return
         msg = str(err).lower()
-        if "lost connection to server" in msg or "taken" in msg or "socket closed" in msg:
+        if any(token in msg for token in (
+            "lost connection to server", "taken", "socket closed",
+            "connection error", "network",
+        )):
             self._ready.clear()
             self._schedule_reregister()
 
@@ -138,6 +143,15 @@ class PeerJsPadTransport:
                 return
             old = self._peer
             if old is not None:
+                # Keep live WebRTC DataConnections alive across a signaling-only
+                # re-register: detach them from the old Peer before destroy() so
+                # its _cleanupPeer() does not close active phone connections.
+                try:
+                    old_conns = getattr(old, "_connections", None)
+                    if isinstance(old_conns, dict):
+                        old_conns.clear()
+                except Exception:
+                    pass
                 try:
                     await old.destroy()
                 except Exception:
@@ -146,6 +160,9 @@ class PeerJsPadTransport:
                 peer = self._build_peer()
                 self._peer = peer
                 await peer.start()
+                # Wait until the broker actually acknowledges Open before
+                # returning (start() itself does not wait for the WS 'open' msg).
+                await asyncio.wait_for(self._ready.wait(), timeout=15.0)
                 return
             except Exception as exc:
                 self.last_error = f"{exc.__class__.__name__}: {exc}"

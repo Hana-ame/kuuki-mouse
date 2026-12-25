@@ -82,15 +82,29 @@ class ProtocolExtension:
 class FrameChunker:
     """Reassemble chunk envelopes from any source (shared with web/app.js)."""
 
-    def __init__(self, max_pending: int = 8) -> None:
+    def __init__(self, max_pending: int = 8, max_age_s: float = 30.0,
+                 max_total_parts: int = 4096) -> None:
         self._pending: dict[str, dict[str, Any]] = {}
         self._max_pending = max_pending
+        self._max_age_s = max_age_s
+        self._max_total_parts = max_total_parts
+
+    def _expire(self) -> None:
+        if self._max_age_s <= 0:
+            return
+        now = time.monotonic()
+        stale = [cid for cid, info in self._pending.items()
+                 if now - info.get("updated", now) > self._max_age_s]
+        for cid in stale:
+            self._pending.pop(cid, None)
+            log.warning("chunk cache expired %s", cid)
 
     def feed(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, dict):
             return None
         if CHUNK_KEY not in message:
             return message
+        self._expire()
 
         cid = str(message.get(CHUNK_KEY) or "")
         if not cid:
@@ -99,7 +113,8 @@ class FrameChunker:
         total = message.get("total")
         if (not isinstance(n, int) or isinstance(n, bool)
                 or not isinstance(total, int) or isinstance(total, bool)
-                or total <= 0 or n < 0 or n >= total):
+                or total <= 0 or total > self._max_total_parts
+                or n < 0 or n >= total):
             log.warning("invalid chunk envelope: %r", message)
             return None
 
@@ -109,13 +124,14 @@ class FrameChunker:
                 oldest = next(iter(self._pending))
                 self._pending.pop(oldest, None)
                 log.warning("chunk cache full, dropped %s", oldest)
-            info = {"total": total, "parts": {}}
+            info = {"total": total, "parts": {}, "updated": time.monotonic()}
             self._pending[cid] = info
         if info["total"] != total:
             self._pending.pop(cid, None)
             log.warning("chunk total mismatch for %s", cid)
             return None
         info["parts"][n] = str(message.get("d") or "")
+        info["updated"] = time.monotonic()
         if len(info["parts"]) != total:
             return None
 
@@ -279,7 +295,7 @@ class MultiSourceIngress:
             spec = SourceSpec(name=name, preferred=preferred, enabled=enabled, description=description)
             self.sources[name] = spec
         else:
-            spec.preferred = preferred or spec.preferred
+            spec.preferred = preferred
             spec.enabled = enabled
             if description:
                 spec.description = description
@@ -322,8 +338,11 @@ class MultiSourceIngress:
         link_mode: bool = True,
         chunked: bool | None = None,
     ) -> "IngressChannel":
-        if source not in self.sources:
+        spec = self.sources.get(source)
+        if spec is None:
             raise KeyError(f"unknown ingress source {source!r}; register_source() first")
+        if not spec.enabled:
+            raise RuntimeError(f"ingress source {source!r} is disabled; enable it with register_source(..., enabled=True)")
         cid = connection_id or f"{source}-{next(self._conn_seq)}"
         key = (source, cid)
         old = self._channels.get(key)
@@ -357,6 +376,11 @@ class MultiSourceIngress:
         If no channel was opened yet, a passive channel is auto-created (useful
         for tests or fire-and-forget alpha data sources).
         """
+        spec = self.sources.get(packet.source)
+        if spec is None:
+            raise KeyError(f"unknown ingress source {packet.source!r}; register_source() first")
+        if not spec.enabled:
+            raise RuntimeError(f"ingress source {packet.source!r} is disabled; enable it with register_source(..., enabled=True)")
         channel = self._channels.get((packet.source, packet.connection_id))
         if channel is None:
             channel = self.open_channel(

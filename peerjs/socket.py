@@ -72,7 +72,6 @@ class Socket(AsyncIOEventEmitter):
             close_timeout=5,
             **self._address_family_kwargs(wss_url)
         )
-        self._sendQueuedMessages()
         log.debug("WebSockets open")
         await websocket.send(
             json.dumps({"ping": "once"})
@@ -135,6 +134,8 @@ class Socket(AsyncIOEventEmitter):
             # socket already connected
             return
         self._websocket = await self._connect(wss_url=_ws_url)
+        # Drain anything queued before we had an id/websocket now that it is open.
+        await self._sendQueuedMessages()
         # ask asyncio to schedule a receiver soon
         # it will end when the socket closes
         self._receiver = asyncio.create_task(
@@ -153,6 +154,18 @@ class Socket(AsyncIOEventEmitter):
                 raise
             except Exception as exc:
                 log.debug("Heartbeat send failed: %s", exc)
+                # A half-open signaling socket would otherwise leave the host
+                # silently unreachable on the broker; notify Peer to re-register.
+                if not self._disconnected:
+                    self._disconnected = True
+                    try:
+                        self.emit(SocketEventType.Disconnected)
+                    except Exception:
+                        pass
+                try:
+                    await self._websocket.close()
+                except Exception:
+                    pass
                 return
 
     # Is the websocket currently open?
@@ -162,14 +175,17 @@ class Socket(AsyncIOEventEmitter):
         return self._websocket is not None and self._websocket.state == State.OPEN
 
     # Send queued messages.
-    def _sendQueuedMessages(self) -> None:
+    async def _sendQueuedMessages(self) -> None:
         # Create copy of queue and clear it,
         # because send method push the message back to queue
         # if something goes wrong
         copiedQueue = [*self._messagesQueue]
         self._messagesQueue = []
         for message in copiedQueue:
-            self.send(message)
+            try:
+                await self.send(message)
+            except Exception as exc:
+                log.warning("Queued signaling message failed: %s", exc)
 
     async def send(self, data: any) -> None:
         """Expose send for DC & Peer."""

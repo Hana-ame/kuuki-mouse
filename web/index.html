@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0b1220">
   <meta name="mobile-web-app-capable" content="yes">
@@ -98,12 +99,6 @@
   <div id="toast" class="toast"></div>
 </div>
 <script src="vendor/peerjs.min.js"></script>
-<script>
-  // vendor 没加载出来就退回 CDN，避免白屏
-  if (typeof Peer === 'undefined') {
-    document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');
-  }
-</script>
 <script src="app.js"></script>
 </body>
 </html>

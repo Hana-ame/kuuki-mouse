@@ -5,10 +5,17 @@
   const PEER_PREFIX = 'kuuki-mouse';
   const CHUNK_CHARS = 1000;
   const CHUNK_KEY = '__kuuki_chunk';
+  const MAX_CHUNK_PARTS = 256;
+  const MAX_CHUNK_CHARS = 4096;
+  const MAX_CHUNK_BYTES = 1048576;
+  const CHUNK_TTL_MS = 30000;
+  const MAX_CHUNK_SESSIONS = 8;
+  const PAIR_STORAGE_KEY = 'kuuki_pair_v1';
 
   const $ = (id) => document.getElementById(id);
   const DEG = Math.PI / 180;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  let authToken = '';
 
   // ---------------- UI helpers ----------------
   const toastEl = $('toast');
@@ -35,26 +42,48 @@
 
   // ---------------- protocol / transport (PeerJS DataChannel, no local server) ----------------
   const state = {
-    room: '', token: '', authed: false, peer: null, conn: null, seq: 0, pending: new Map(),
+    room: '', authed: false, peer: null, conn: null, seq: 0, pending: new Map(),
     reconnectMs: 600, reconnectTimer: null, stoppedReconnect: false,
     screen: { width: 1920, height: 1080 }, session: '', server: null,
     dragLocked: false, chunkIn: new Map(), chunkSeq: 0,
   };
 
+  function normalizePairing(room, token) {
+    return { room: String(room || '').trim().toUpperCase(), token: String(token || '') };
+  }
+
+  function readStoredPairing() {
+    try {
+      const raw = sessionStorage.getItem(PAIR_STORAGE_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') return null;
+      const p = normalizePairing(obj.room, obj.token);
+      return p.room ? p : null;
+    } catch { return null; }
+  }
+
+  function storePairing(pairing) {
+    try { sessionStorage.setItem(PAIR_STORAGE_KEY, JSON.stringify(pairing)); } catch {}
+  }
+
+  function clearStoredPairing() {
+    try { sessionStorage.removeItem(PAIR_STORAGE_KEY); } catch {}
+  }
+
   function parsePairing() {
     // URL format: https://hana-ame.github.io/kuuki-mouse/#/<ROOM>?token=<TOKEN>
     const raw = location.hash.replace(/^#\/?/, '');
-    if (!raw) return { room: '', token: '' };
+    if (!raw) return readStoredPairing() || { room: '', token: '' };
     if (raw.includes('=') && !raw.includes('?')) {
       const params = new URLSearchParams(raw);
-      return { room: (params.get('room') || '').toUpperCase(), token: params.get('token') || '' };
+      return normalizePairing(params.get('room'), params.get('token'));
     }
     const q = raw.indexOf('?');
-    const room = (q >= 0 ? raw.slice(0, q) : raw).trim().toUpperCase();
+    const room = q >= 0 ? raw.slice(0, q) : raw;
     const params = new URLSearchParams(q >= 0 ? raw.slice(q + 1) : '');
-    return { room, token: params.get('token') || '' };
+    return normalizePairing(room, params.get('token'));
   }
-  function parseToken() { return parsePairing().token; }
 
   function sendRaw(obj) {
     try { state.conn.send(obj); return true; } catch { return false; }
@@ -76,27 +105,64 @@
     return true;
   }
 
+  function utf8Len(str) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str).length;
+    return str.length * 3;
+  }
+
+  function cleanupChunks(now = Date.now()) {
+    let total = 0;
+    for (const [id, info] of state.chunkIn) {
+      if (now - (info.updated || 0) > CHUNK_TTL_MS) {
+        state.chunkIn.delete(id);
+        continue;
+      }
+      total += info.bytes || 0;
+    }
+    while (total > MAX_CHUNK_BYTES && state.chunkIn.size) {
+      const oldest = state.chunkIn.keys().next().value;
+      total -= state.chunkIn.get(oldest).bytes || 0;
+      state.chunkIn.delete(oldest);
+    }
+  }
+
   function feedChunk(msg) {
     if (!msg || typeof msg !== 'object' || !(CHUNK_KEY in msg)) return msg;
-    const id = String(msg[CHUNK_KEY] || '');
-    const n = msg.n, total = msg.total;
-    if (!id || !Number.isInteger(n) || !Number.isInteger(total) || total <= 0 || n < 0 || n >= total) return null;
+    const id = msg[CHUNK_KEY];
+    const n = msg.n, total = msg.total, piece = msg.d;
+    if (typeof id !== 'string' || !id || id.length > 64) return null;
+    if (!Number.isInteger(n) || !Number.isInteger(total) || total <= 0
+        || total > MAX_CHUNK_PARTS || n < 0 || n >= total) return null;
+    if (typeof piece !== 'string' || piece.length > MAX_CHUNK_CHARS) return null;
+    cleanupChunks();
     let info = state.chunkIn.get(id);
     if (!info) {
-      if (state.chunkIn.size >= 8) {
+      if (state.chunkIn.size >= MAX_CHUNK_SESSIONS) {
         const oldest = state.chunkIn.keys().next().value;
         state.chunkIn.delete(oldest);
       }
-      info = { total, parts: new Array(total) };
+      info = { total, parts: new Map(), count: 0, bytes: 0, updated: Date.now() };
       state.chunkIn.set(id, info);
     }
     if (info.total !== total) { state.chunkIn.delete(id); return null; }
-    info.parts[n] = String(msg.d || '');
-    let have = 0;
-    for (const p of info.parts) if (typeof p === 'string') have += 1;
-    if (have < total) return null;
+    const old = info.parts.get(n);
+    const oldBytes = typeof old === 'string' ? utf8Len(old) : 0;
+    const newBytes = utf8Len(piece);
+    const nextBytes = info.bytes - oldBytes + newBytes;
+    if (nextBytes > MAX_CHUNK_BYTES) { state.chunkIn.delete(id); return null; }
+    if (typeof old !== 'string') info.count += 1;
+    info.parts.set(n, piece);
+    info.bytes = nextBytes;
+    info.updated = Date.now();
+    if (info.count < total) return null;
     state.chunkIn.delete(id);
-    try { return JSON.parse(info.parts.join('')); } catch { return null; }
+    let text = '';
+    for (let i = 0; i < total; i++) {
+      const p = info.parts.get(i);
+      if (typeof p !== 'string') return null;
+      text += p;
+    }
+    try { return JSON.parse(text); } catch { return null; }
   }
 
   function req(op, args = {}, opts = {}) {
@@ -173,6 +239,7 @@
     } else if (kind === 'close') {
       state.serverClose = { code: msg.code, reason: msg.reason };
       if (msg.code === 1008) {
+        clearStoredPairing();
         state.stoppedReconnect = true;
         setDot('off'); setStatus('已断开（未授权）');
         showBanner('服务器拒绝认证（token 无效或已过期）。请重新扫最新二维码。');
@@ -200,7 +267,7 @@
       setStatus('已连上，正在认证…');
       const id = ++state.seq;
       const authFrame = {
-        v: 1, k: 'auth', id, protocol: 1, token: state.token,
+        v: 1, k: 'auth', id, protocol: 1, token: authToken,
         client: { name: 'web-pad', version: '0.2.0' },
         limits: { max_frame_bytes: 131072 },
       };
@@ -227,6 +294,7 @@
           const code = err && err.error && err.error.code;
           setDot('off'); setStatus('认证失败');
           if (code === 'unauthorized') {
+            clearStoredPairing();
             state.stoppedReconnect = true;
             showBanner('认证失败：token 不正确或已过期。请重新扫描电脑终端/二维码里的最新配对地址。');
           } else toast(err.message || '认证失败', true);
@@ -1063,7 +1131,14 @@
 
   const pairing = parsePairing();
   state.room = pairing.room;
-  state.token = pairing.token;
+  authToken = pairing.token;
+  if (location.hash) {
+    if (pairing.room) storePairing(pairing);
+    try {
+      const cleanPath = (location.pathname || '/') + (location.search || '');
+      history.replaceState(null, '', cleanPath);
+    } catch {}
+  }
   readPadRect();
   if (!state.room) {
     setStatus('缺少房间码');
@@ -1072,11 +1147,13 @@
   }
   connect();
 
-  // Debug surface for CDP/browser verification (harmless in production).
-  window.__kuukiPad = {
-    state, req, fire, connect, parseToken, parsePairing, peerSend, feedChunk,
-    handleFrame,
-    clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
-    air: AIR,
-  };
+  // Opt-in CDP/browser verification surface; no token is stored on state.
+  if (new URLSearchParams(location.search || '').get('debug') === '1') {
+    window.__kuukiPad = {
+      state, req, fire, connect, peerSend, feedChunk,
+      handleFrame,
+      clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
+      air: AIR,
+    };
+  }
 })();

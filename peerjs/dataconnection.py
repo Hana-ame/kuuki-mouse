@@ -179,7 +179,14 @@ class DataConnection(BaseConnection):
             # no special manipulation of deserialized data
             pass
         elif self.serialization == SerializationType.JSON:
-            deserializedData = self.parse(data)
+            if isinstance(data, (str, bytes, bytearray)) and len(data) > (1 << 20):
+                log.debug('DC#%s ignoring oversized JSON message (%d)', self.connectionId, len(data))
+                return
+            try:
+                deserializedData = self.parse(data)
+            except Exception:
+                log.debug('DC#%s ignoring invalid JSON message', self.connectionId)
+                return
 
         # log.debug('\n Deserialized data (type %s): \n%r',
         #           type(deserializedData),

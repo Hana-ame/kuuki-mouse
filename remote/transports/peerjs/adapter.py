@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import time
+from collections import deque
 from typing import Any, Callable
 
 from remote.core.ingress import (
@@ -60,9 +62,11 @@ class PeerJsPadTransport:
         self._peer_factory = peer_factory
         self._peer: Any = None
         self._ready = asyncio.Event()
+        self._failed = asyncio.Event()
         self._started = False
         self._conn_channels: dict[Any, IngressChannel] = {}
         self._conn_seq = itertools.count(1)
+        self._peer_attempts: dict[str, deque[float]] = {}
         self.last_error: str | None = None
         self._closing = False
         self._reregister_task: asyncio.Task[Any] | None = None
@@ -95,6 +99,8 @@ class PeerJsPadTransport:
     async def start(self) -> None:
         """Register the fixed peer id on the PeerJS broker (outbound only)."""
         self._closing = False
+        self._ready.clear()
+        self._failed.clear()
         self._peer = self._build_peer()
         await self._peer.start()
         self._started = True
@@ -108,11 +114,16 @@ class PeerJsPadTransport:
     def _on_error(self, err: Any = None) -> None:
         self.last_error = f"{err.__class__.__name__}: {err}"
         log.warning("PeerJS 错误: %s", self.last_error)
+        msg = str(err).lower()
+        if "taken" in msg or "unavailable-id" in msg or "id is taken" in msg:
+            log.error("PeerJS ID %s 已被占用；停止自动顶号，请更换 --room", self.peer_id)
+            self._ready.clear()
+            self._failed.set()
+            return
         if self._closing or self._peer_factory is not None:
             return
-        msg = str(err).lower()
         if any(token in msg for token in (
-            "lost connection to server", "taken", "socket closed",
+            "lost connection to server", "socket closed",
             "connection error", "network",
         )):
             self._ready.clear()
@@ -136,10 +147,10 @@ class PeerJsPadTransport:
         """
         delay = 1.0
         for _ in range(20):
-            if self._closing:
+            if self._closing or self._failed.is_set():
                 return
             await asyncio.sleep(delay)
-            if self._closing:
+            if self._closing or self._failed.is_set():
                 return
             old = self._peer
             if old is not None:
@@ -167,14 +178,27 @@ class PeerJsPadTransport:
             except Exception as exc:
                 self.last_error = f"{exc.__class__.__name__}: {exc}"
                 log.warning("PeerJS 重新注册失败: %s", self.last_error)
+                if self._failed.is_set():
+                    return
                 delay = min(8.0, delay * 1.8)
 
     async def wait_ready(self, timeout: float = 25.0) -> bool:
-        try:
-            await asyncio.wait_for(self._ready.wait(), timeout=timeout)
+        if self._ready.is_set():
             return True
-        except asyncio.TimeoutError:
+        if self._failed.is_set():
             return False
+        t_ready = asyncio.create_task(self._ready.wait())
+        t_failed = asyncio.create_task(self._failed.wait())
+        try:
+            await asyncio.wait(
+                {t_ready, t_failed}, timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            return self._ready.is_set()
+        finally:
+            for task in (t_ready, t_failed):
+                task.cancel()
+            await asyncio.gather(t_ready, t_failed, return_exceptions=True)
 
     async def close(self) -> None:
         self._closing = True
@@ -213,18 +237,46 @@ class PeerJsPadTransport:
         """PeerJS incoming DataConnection callback (sync emitter hook)."""
         self._attach_connection(conn)
 
-    def _attach_connection(self, conn: Any) -> IngressChannel:
+    def _attach_connection(self, conn: Any) -> IngressChannel | None:
         """Wrap one DataConnection as an ingress channel (source=peerjs)."""
         from peerjs.enums import ConnectionEventType
 
-        cid = f"{getattr(conn, 'peerId', 'peer')}#{next(self._conn_seq)}"
-        channel = self.ingress.open_channel(
-            "peerjs",
-            cid,
-            send=conn.send,
-            close=conn.close,
-            meta={"peerId": getattr(conn, "peerId", None)},
-        )
+        peer_id = getattr(conn, "peerId", None)
+        if self._closing:
+            self._close_conn_soon(conn, "transport closing")
+            return None
+        # Light per-peer connection rate limit; global caps + unauth eviction
+        # live in MultiSourceIngress.open_channel so a flood cannot lock out
+        # a legitimate phone.
+        now = time.monotonic()
+        key = str(peer_id or "?")
+        attempts = self._peer_attempts.setdefault(key, deque())
+        while attempts and now - attempts[0] > 10.0:
+            attempts.popleft()
+        if len(attempts) >= 5:
+            self._close_conn_soon(conn, f"peer {key} rate limit")
+            return None
+        attempts.append(now)
+        if len(self._peer_attempts) > 64:
+            cutoff = now - 30.0
+            for k in list(self._peer_attempts):
+                dq = self._peer_attempts[k]
+                if not dq or dq[-1] < cutoff:
+                    self._peer_attempts.pop(k, None)
+
+        cid = f"{peer_id or 'peer'}#{next(self._conn_seq)}"
+        try:
+            channel = self.ingress.open_channel(
+                "peerjs",
+                cid,
+                send=conn.send,
+                close=conn.close,
+                meta={"peerId": peer_id},
+            )
+        except Exception as exc:
+            log.warning("拒绝 PeerJS 连接 %s: %s", cid, exc)
+            self._close_conn_soon(conn, "ingress rejected connection")
+            return None
         self._conn_channels[conn] = channel
 
         def on_data(data: Any) -> None:
@@ -242,6 +294,18 @@ class PeerJsPadTransport:
         conn.on(ConnectionEventType.Close, on_close)
         conn.on(ConnectionEventType.Error, on_error)
         return channel
+
+    def _close_conn_soon(self, conn: Any, reason: str) -> None:
+        log.warning("PeerJS 连接限流关闭 (%s): %s", reason, getattr(conn, "peerId", "?"))
+        async def _close() -> None:
+            try:
+                await conn.close()
+            except Exception:
+                pass
+        try:
+            asyncio.get_running_loop().create_task(_close())
+        except RuntimeError:
+            pass
 
     # ---------------- description ----------------
     def describe(self) -> dict[str, Any]:

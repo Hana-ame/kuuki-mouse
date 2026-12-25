@@ -21,7 +21,7 @@ from remote.transports.peerjs import PeerJsPadTransport
 DEFAULT_PEER_PREFIX = "kuuki-mouse"
 PAGE_URL = "https://hana-ame.github.io/kuuki-mouse/v2/"
 ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-ROOM_LEN = 5
+ROOM_LEN = 10
 
 
 def _utf8_stdio() -> None:
@@ -61,7 +61,12 @@ def print_pairing(url: str, room: str, peer_id: str, config: AppConfig) -> None:
         qr.make(fit=True)
         out = Path(config.qr_file).resolve()
         qr.make_image().save(out)
+        try:
+            out.chmod(0o600)
+        except Exception:
+            pass
         print(f"二维码图片: {out}", flush=True)
+        print("注意：二维码含访问 token，请勿分享；服务退出时会自动删除该图片。", flush=True)
         try:
             qr.print_ascii(tty=False)
         except Exception:
@@ -70,12 +75,23 @@ def print_pairing(url: str, room: str, peer_id: str, config: AppConfig) -> None:
         print(f"(二维码生成失败: {exc})", flush=True)
 
 
+def cleanup_qr_file(config: AppConfig) -> None:
+    if not config.qr:
+        return
+    try:
+        Path(config.qr_file).unlink()
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="python -m remote.app",
         description="kuuki-mouse 手机控制端 (受控端控制台程序：PeerJS/WebRTC，不监听任何本机端口)",
     )
-    p.add_argument("--room", default=None, help="房间码（默认随机 5 位；PeerJS ID = kuuki-mouse-<房间码>）")
+    p.add_argument("--room", default=None, help="房间码（默认随机 10 位；PeerJS ID = kuuki-mouse-<房间码>）")
     p.add_argument("--token", default=None, help="固定 token（默认每次启动随机生成）")
     p.add_argument("--peer-prefix", default=DEFAULT_PEER_PREFIX, help="PeerJS id 前缀（默认 kuuki-mouse）")
     p.add_argument("--no-qr", action="store_true", help="不打印/保存二维码")
@@ -113,6 +129,7 @@ async def serve(config: AppConfig, transport: PeerJsPadTransport) -> int:
         pass
     finally:
         await transport.close()
+        cleanup_qr_file(config)
     return 0
 
 

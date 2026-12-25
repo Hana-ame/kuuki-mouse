@@ -109,7 +109,9 @@ class LinkSession:
         elif kind == "pong":
             pass
         elif kind == "close":
-            raise SessionClose(int(frame.get("code", 1000)), str(frame.get("reason", "normal")))
+            raw_code = frame.get("code", 1000)
+            code = raw_code if is_int(raw_code) and 1000 <= raw_code <= 4999 else 1000
+            raise SessionClose(code, str(frame.get("reason", "normal"))[:200])
         elif kind == "goaway":
             raise SessionClose(1001, "remote requested goaway")
         else:
@@ -153,6 +155,9 @@ class LinkSession:
         if not is_int(request_id):
             await self.emit(error_frame(request_id, KuukiError("bad_request", "req requires integer id")))
             return
+        if abs(request_id) > (1 << 63) - 1:
+            await self.emit(error_frame(request_id, KuukiError("bad_request", "req id is out of range")))
+            return
         if request_id in self.inflight:
             await self.emit(error_frame(request_id, KuukiError("bad_request", "duplicate request id")))
             return
@@ -168,8 +173,14 @@ class LinkSession:
             await self.emit(error_frame(request_id, KuukiError("overloaded", "too many in-flight requests", retryable=True)))
             return
         deadline_ms = frame.get("deadline_ms", 30000)
+        max_deadline = float(self.limits.get("max_deadline_ms", 60000))
         if not is_number(deadline_ms) or deadline_ms <= 0:
             await self.emit(error_frame(request_id, KuukiError("bad_request", "deadline_ms must be a positive number")))
+            return
+        if float(deadline_ms) > max_deadline:
+            await self.emit(error_frame(request_id, KuukiError(
+                "bad_request", f"deadline_ms must be <= {int(max_deadline)}",
+            )))
             return
         args = frame.get("args", {})
         task = asyncio.create_task(self._run_request(request_id, op, args, float(deadline_ms)))
@@ -191,9 +202,9 @@ class LinkSession:
             raise
         except KuukiError as err:
             await self.emit(error_frame(request_id, err))
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             log.exception("request %s %s failed", request_id, op)
-            await self.emit(error_frame(request_id, KuukiError("internal", f"{op} failed: {exc}")))
+            await self.emit(error_frame(request_id, KuukiError("internal", f"{op} failed")))
 
     def _cancel(self, frame: dict[str, Any]) -> None:
         request_id = frame.get("id")

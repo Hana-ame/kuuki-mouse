@@ -34,7 +34,7 @@ def canonical_name(raw: str) -> str:
         return _MOD_ALIASES[low]
     if low in SPECIAL_NAMES:
         return SPECIAL_NAMES[low]
-    if len(raw) == 1:
+    if len(raw) == 1 and raw.isprintable():
         return raw
     raise ValueError(f"unsupported key: {raw!r}")
 
@@ -47,7 +47,7 @@ def resolve_key(raw: str):
                 "cmd", "caps_lock", "menu", "print_screen", "pause") or (
             name.startswith("f") and name[1:].isdigit() and 1 <= int(name[1:]) <= 24):
         return getattr(Key, name)
-    if len(name) == 1:
+    if len(name) == 1 and name.isprintable():
         return name
     raise ValueError(f"unsupported key: {raw!r}")
 
@@ -55,9 +55,15 @@ def resolve_key(raw: str):
 def parse_chord(raw: object) -> list[str]:
     """Normalize a chord given as 'ctrl+shift+t' or ['ctrl', 'shift', 't']."""
     if isinstance(raw, str):
+        if len(raw) > 256:
+            raise ValueError("chord string is too long")
         parts = [p.strip() for p in raw.split("+")]
     elif isinstance(raw, list):
-        parts = [str(p).strip() for p in raw]
+        if len(raw) > 8:
+            raise ValueError("chord has too many keys (max 8)")
+        if not all(isinstance(p, str) for p in raw):
+            raise ValueError("chord keys must be strings")
+        parts = [p.strip() for p in raw]
     else:
         raise ValueError("keys must be a string or an array of strings")
     parts = [p for p in parts if p]

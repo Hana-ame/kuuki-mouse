@@ -32,6 +32,8 @@ check('index.html 引用 style.css', html.includes('href="style.css"'), true);
 check('index.html 引用 vendor/peerjs.min.js', html.includes('src="vendor/peerjs.min.js"'), true);
 check('index.html 引用 app.js', html.includes('src="app.js"'), true);
 check('index.html 不再引用 /static/ 或 mqtt', html.includes('/static/') || html.includes('mqtt'), false);
+check('index.html 无第三方 CDN 回退', /unpkg|cdn\.|document\.write/.test(html), false);
+check('index.html 包含 CSP', html.includes('Content-Security-Policy') && html.includes("script-src 'self'"), true);
 check('vendor/peerjs.min.js 存在', fs.existsSync(path.join(ROOT, 'web', 'vendor', 'peerjs.min.js')), true);
 check('app.js 不包含 WebSocket / /ws / location.host',
     /WebSocket|\/ws\b|location\.host/.test(src), false);
@@ -75,7 +77,18 @@ global.window = {
     addEventListener() {}, removeEventListener() {}, isSecureContext: true,
     DeviceMotionEvent: undefined, DeviceOrientationEvent: undefined,
 };
-global.location = { hash: '#/ABCDE?token=s3cret' };
+const store = new Map();
+global.sessionStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+};
+global.history = {
+    calls: [],
+    replaceState(...args) { this.calls.push(args); },
+};
+global.location = { hash: '#/ABCDE?token=s3cret', pathname: '/v2/', search: '?debug=1' };
 Object.defineProperty(global, 'navigator', { value: { vibrate() {} }, configurable: true, writable: true });
 global.requestAnimationFrame = (fn) => setTimeout(fn, 0);
 
@@ -105,10 +118,12 @@ eval(src);
 const t = global.window.__kuukiPad;
 const peer = FakePeer.last;
 
-console.log('--- 配对 hash 解析 ---');
-check('room', t.parsePairing().room, 'ABCDE');
-check('token', t.parsePairing().token, 's3cret');
-check('parseToken 兼容', t.parseToken(), 's3cret');
+console.log('--- 配对解析 / 地址栏清理 / token 隔离 ---');
+check('boot 解析 room', t.state.room, 'ABCDE');
+check('地址栏 hash 已清除', global.history.calls[0], [null, '', '/v2/?debug=1']);
+check('配对暂存 sessionStorage', JSON.parse(store.get('kuuki_pair_v1')), { room: 'ABCDE', token: 's3cret' });
+check('调试 state 不含 token', Object.prototype.hasOwnProperty.call(t.state, 'token'), false);
+check('调试面不暴露 parseToken/parsePairing', ['parseToken', 'parsePairing'].some((k) => k in t), false);
 
 console.log('--- PeerJS 连接 + auth 握手 ---');
 peer.handlers.open();
@@ -143,6 +158,15 @@ for (const c of chunks) {
     if (r !== null) rebuilt = r;
 }
 check('重组后与原帧一致', rebuilt, big);
+check('超大 total 注入被拒', t.feedChunk({ __kuuki_chunk: 'x', n: 0, total: 2147483647, d: 'a' }), null);
+check('total 超上限被拒', t.feedChunk({ __kuuki_chunk: 'x', n: 0, total: 257, d: 'a' }), null);
+check('超大单分片被拒', t.feedChunk({ __kuuki_chunk: 'x', n: 0, total: 1, d: 'a'.repeat(4097) }), null);
+check('非法 cid 类型被拒', t.feedChunk({ __kuuki_chunk: 123, n: 0, total: 1, d: 'a' }), null);
+check('重复分片不重复计数（凑齐才解析）', (() => {
+    t.feedChunk({ __kuuki_chunk: 'dup', n: 0, total: 2, d: '{"a":' });
+    check('  dup 重复包仍不完成', t.feedChunk({ __kuuki_chunk: 'dup', n: 0, total: 2, d: '{"a":' }), null);
+    return t.feedChunk({ __kuuki_chunk: 'dup', n: 1, total: 2, d: '1}' });
+})(), { a: 1 });
 
 console.log('--- 未授权 close -> 停止重连并显示 banner ---');
 t.handleFrame({ v: 1, k: 'close', code: 1008, reason: 'unauthorized' });

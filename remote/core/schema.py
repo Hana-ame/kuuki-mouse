@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .errors import KuukiError
 from .protocol import is_int, is_number
 
+log = logging.getLogger("kuuki.agent.schema")
 Handler = Callable[[dict[str, Any], str], Awaitable[Any]]
 
 
@@ -167,5 +169,6 @@ class Router:
             raise
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - normalize unexpected backend errors
-            raise KuukiError("internal", f"{op} failed: {exc}") from exc
+        except Exception:  # noqa: BLE001 - normalize unexpected backend errors
+            log.exception("op %s failed", op)
+            raise KuukiError("internal", f"{op} failed") from None

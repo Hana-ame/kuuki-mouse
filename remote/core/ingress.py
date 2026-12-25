@@ -37,6 +37,9 @@ log = logging.getLogger("kuuki.agent.ingress")
 # browser/WebRTC SCTP per-message comfort limit.
 CHUNK_CHARS = 1000
 CHUNK_KEY = "__kuuki_chunk"
+CHUNK_MAX_CID = 64
+CHUNK_MAX_CHARS = 4096
+CHUNK_MAX_PARTS = 1024
 _CHUNK_SEQ = itertools.count(1)
 
 BUILTIN_PROTOCOLS = ("link/1", "chunk/1", "legacy/peerjs", "binary", "invalid")
@@ -82,12 +85,39 @@ class ProtocolExtension:
 class FrameChunker:
     """Reassemble chunk envelopes from any source (shared with web/app.js)."""
 
-    def __init__(self, max_pending: int = 8, max_age_s: float = 30.0,
-                 max_total_parts: int = 4096) -> None:
+    def __init__(
+        self,
+        max_pending: int = 8,
+        max_age_s: float = 30.0,
+        max_total_parts: int = CHUNK_MAX_PARTS,
+        max_chunk_chars: int = CHUNK_MAX_CHARS,
+        max_message_bytes: int = 1048576,
+        max_pending_bytes: int = 1048576,
+    ) -> None:
         self._pending: dict[str, dict[str, Any]] = {}
         self._max_pending = max_pending
         self._max_age_s = max_age_s
         self._max_total_parts = max_total_parts
+        self._max_chunk_chars = max_chunk_chars
+        self._max_message_bytes = max_message_bytes
+        self._max_pending_bytes = max_pending_bytes
+        self._pending_bytes = 0
+        self.last_error: dict[str, Any] | None = None
+
+    def pop_error(self) -> dict[str, Any] | None:
+        err = self.last_error
+        self.last_error = None
+        return err
+
+    def _reject(self, message: str, code: str = "protocol_error", close_code: int = 1002) -> None:
+        if self.last_error is None:
+            self.last_error = {"code": code, "message": message, "close_code": close_code}
+        return None
+
+    def _drop(self, cid: str) -> None:
+        info = self._pending.pop(cid, None)
+        if info is not None:
+            self._pending_bytes = max(0, self._pending_bytes - int(info.get("bytes", 0)))
 
     def _expire(self) -> None:
         if self._max_age_s <= 0:
@@ -96,8 +126,8 @@ class FrameChunker:
         stale = [cid for cid, info in self._pending.items()
                  if now - info.get("updated", now) > self._max_age_s]
         for cid in stale:
-            self._pending.pop(cid, None)
-            log.warning("chunk cache expired %s", cid)
+            self._drop(cid)
+            log.warning("chunk cache expired %s", cid[:64])
 
     def feed(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, dict):
@@ -106,43 +136,70 @@ class FrameChunker:
             return message
         self._expire()
 
-        cid = str(message.get(CHUNK_KEY) or "")
-        if not cid:
-            return None
+        cid = message.get(CHUNK_KEY)
+        if not isinstance(cid, str) or not cid or len(cid) > CHUNK_MAX_CID:
+            return self._reject("invalid chunk id")
         n = message.get("n")
         total = message.get("total")
         if (not isinstance(n, int) or isinstance(n, bool)
                 or not isinstance(total, int) or isinstance(total, bool)
                 or total <= 0 or total > self._max_total_parts
                 or n < 0 or n >= total):
-            log.warning("invalid chunk envelope: %r", message)
-            return None
+            return self._reject("invalid chunk envelope")
+        piece = message.get("d")
+        if not isinstance(piece, str) or len(piece) > self._max_chunk_chars:
+            return self._reject("invalid chunk piece", "payload_too_large", 1009)
+        piece_bytes = len(piece.encode("utf-8"))
+        if piece_bytes > self._max_message_bytes:
+            return self._reject("chunked frame exceeds max message size", "payload_too_large", 1009)
 
         info = self._pending.get(cid)
         if info is None:
             if len(self._pending) >= self._max_pending:
                 oldest = next(iter(self._pending))
-                self._pending.pop(oldest, None)
-                log.warning("chunk cache full, dropped %s", oldest)
-            info = {"total": total, "parts": {}, "updated": time.monotonic()}
+                self._drop(oldest)
+                log.warning("chunk cache full, dropped %s", oldest[:64])
+            while self._pending and self._pending_bytes + piece_bytes > self._max_pending_bytes:
+                oldest = next(iter(self._pending))
+                self._drop(oldest)
+                log.warning("chunk cache pending bytes exceeded, dropped %s", oldest[:64])
+            if self._pending_bytes + piece_bytes > self._max_pending_bytes:
+                return self._reject("chunk cache pending bytes exceeded", "payload_too_large", 1009)
+            info = {"total": total, "parts": {}, "bytes": 0, "updated": time.monotonic()}
             self._pending[cid] = info
         if info["total"] != total:
-            self._pending.pop(cid, None)
-            log.warning("chunk total mismatch for %s", cid)
-            return None
-        info["parts"][n] = str(message.get("d") or "")
+            self._drop(cid)
+            return self._reject("chunk total mismatch")
+
+        old_piece = info["parts"].get(n)
+        old_bytes = len(old_piece.encode("utf-8")) if isinstance(old_piece, str) else 0
+        delta = piece_bytes - old_bytes
+        if self._pending_bytes + delta > self._max_pending_bytes:
+            self._drop(cid)
+            return self._reject("chunk cache pending bytes exceeded", "payload_too_large", 1009)
+        new_bytes = int(info.get("bytes", 0)) + delta
+        if new_bytes > self._max_message_bytes:
+            self._drop(cid)
+            return self._reject("chunked frame exceeds max message size", "payload_too_large", 1009)
+        info["parts"][n] = piece
+        info["bytes"] = new_bytes
         info["updated"] = time.monotonic()
+        self._pending_bytes = max(0, self._pending_bytes + delta)
         if len(info["parts"]) != total:
             return None
 
-        self._pending.pop(cid, None)
+        self._drop(cid)
         text = "".join(info["parts"].get(i, "") for i in range(total))
+        if len(text.encode("utf-8")) > self._max_message_bytes:
+            return self._reject("chunked frame exceeds max message size", "payload_too_large", 1009)
         try:
             frame = json.loads(text)
         except Exception:
-            log.warning("chunked frame is not valid JSON (id=%s)", cid)
-            return None
-        return frame if isinstance(frame, dict) else None
+            log.warning("chunked frame is not valid JSON (id=%s)", cid[:64])
+            return self._reject("chunked frame is not valid JSON")
+        if not isinstance(frame, dict):
+            return self._reject("chunked frame must be a JSON object")
+        return frame
 
 
 def encode_frames(frame: dict[str, Any], chunk_chars: int = CHUNK_CHARS) -> list[dict[str, Any]]:
@@ -212,11 +269,14 @@ class FrameClassifier:
     def is_valid_chunk(self, data: Any) -> bool:
         if not isinstance(data, dict) or CHUNK_KEY not in data:
             return False
-        cid = str(data.get(CHUNK_KEY) or "")
+        cid = data.get(CHUNK_KEY)
         n, total = data.get("n"), data.get("total")
-        return bool(cid) and isinstance(n, int) and not isinstance(n, bool) \
+        piece = data.get("d")
+        return isinstance(cid, str) and 0 < len(cid) <= CHUNK_MAX_CID \
+            and isinstance(n, int) and not isinstance(n, bool) \
             and isinstance(total, int) and not isinstance(total, bool) \
-            and total > 0 and 0 <= n < total and isinstance(data.get("d"), str)
+            and 0 < total <= CHUNK_MAX_PARTS and 0 <= n < total \
+            and isinstance(piece, str) and len(piece) <= CHUNK_MAX_CHARS
 
     def classify(self, data: Any) -> ClassifiedFrame:
         # Alpha/custom protocols first (highest priority), then built-ins.
@@ -349,6 +409,24 @@ class MultiSourceIngress:
         if old is not None and not old.closed:
             return old
 
+        active = self.active_channels()
+        max_total = int(self.limits.get("max_channels", 12))
+        max_unauth = int(self.limits.get("max_unauth_channels", 4))
+
+        def _is_unauth(ch: "IngressChannel") -> bool:
+            return ch.session is None or not ch.session.authenticated
+
+        if len(active) >= max_total:
+            victims = [ch for ch in active if _is_unauth(ch)]
+            if not victims:
+                raise KuukiError("overloaded", "too many active channels", retryable=True)
+            victims[0].evict("too many active channels")
+            active = self.active_channels()
+        if link_mode:
+            unauth = [ch for ch in active if _is_unauth(ch)]
+            if len(unauth) >= max_unauth:
+                unauth[0].evict("too many unauthenticated channels")
+
         async def _noop_send(_obj: Any) -> None:
             return None
 
@@ -465,10 +543,19 @@ class IngressChannel:
         self.chunked = bool(chunked)
         self.meta = meta
         self.session: LinkSession | None = None
-        self.chunker = FrameChunker()
+        limits = hub.limits
+        self.chunker = FrameChunker(
+            max_total_parts=int(limits.get("max_chunk_parts", CHUNK_MAX_PARTS)),
+            max_chunk_chars=int(limits.get("max_chunk_chars", CHUNK_MAX_CHARS)),
+            max_message_bytes=int(limits.get("max_payload_bytes", 1048576)),
+            max_pending_bytes=int(limits.get("max_chunk_pending_bytes", 1048576)),
+        )
         self.closed = False
         self.created_at = time.monotonic()
-        self._queue: asyncio.Queue = asyncio.Queue()
+        self._queue: asyncio.Queue = asyncio.Queue(
+            maxsize=max(1, int(limits.get("max_channel_queue", 64)))
+        )
+        self._overflowed = False
         self._task: asyncio.Task[Any] | None = None
         self._close_lock = asyncio.Lock()
         self._transport_close_sent = False
@@ -478,14 +565,41 @@ class IngressChannel:
             self._task = asyncio.get_running_loop().create_task(self._loop())
 
     def receive(self, data: Any) -> bool:
-        if self.closed:
+        if self.closed or self._overflowed:
             return False
-        self._queue.put_nowait(data)
-        return True
+        try:
+            self._queue.put_nowait(data)
+            return True
+        except asyncio.QueueFull:
+            self._overflowed = True
+            return False
+
+    def _signal_stop(self) -> None:
+        try:
+            self._queue.put_nowait(_CHANNEL_STOP)
+        except asyncio.QueueFull:
+            try:
+                while not self._queue.empty():
+                    self._queue.get_nowait()
+                self._queue.put_nowait(_CHANNEL_STOP)
+            except Exception:
+                pass
+
+    def evict(self, reason: str = "evicted") -> None:
+        """Synchronously mark channel closed and schedule transport close."""
+        if self.closed:
+            return
+        self.closed = True
+        self._signal_stop()
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._call_transport_close())
+        except RuntimeError:
+            pass
 
     def remote_closed(self) -> None:
         if not self.closed:
-            self._queue.put_nowait(_CHANNEL_STOP)
+            self._signal_stop()
 
     async def close(self, code: int | None = None, reason: str = "normal") -> None:
         """Local close: optionally send Link close frame, then close transport."""
@@ -499,7 +613,7 @@ class IngressChannel:
                     pass
             self.closed = True
         await self._call_transport_close()
-        self._queue.put_nowait(_CHANNEL_STOP)
+        self._signal_stop()
 
     async def send_raw(self, obj: Any) -> None:
         """Direct send for alpha handlers (no Link envelope/chunking)."""
@@ -545,20 +659,55 @@ class IngressChannel:
 
     async def _handle_data(self, data: Any) -> bool:
         """Returns False when the channel loop should stop."""
-        # Byte-size safety for text/binary frames (Link v1 max_frame_bytes).
+        # Byte-size safety for every decoded frame, including PeerJS JSON dicts.
         if self.link_mode:
-            size = len(data.encode("utf-8")) if isinstance(data, str) else (
-                len(data) if isinstance(data, (bytes, bytearray)) else None)
-            if size is not None and size > self.hub.limits["max_frame_bytes"]:
-                await self._fail(KuukiError("payload_too_large", "frame too large"), 1009, "frame too large")
-                return False
+            limits = self.hub.limits
+            unauth = self.session is None or not self.session.authenticated
+            if isinstance(data, str):
+                size = len(data.encode("utf-8"))
+                max_bytes = limits["max_frame_bytes"]
+                if unauth:
+                    max_bytes = min(max_bytes, limits["max_auth_frame_bytes"])
+                if size > max_bytes:
+                    await self._fail(KuukiError("payload_too_large", "frame too large"), 1009, "frame too large")
+                    return False
+            elif isinstance(data, (bytes, bytearray)):
+                size = len(data)
+                max_bytes = limits["max_frame_bytes"]
+                if unauth:
+                    max_bytes = min(max_bytes, limits["max_auth_frame_bytes"])
+                if size > max_bytes:
+                    await self._fail(KuukiError("payload_too_large", "frame too large"), 1009, "frame too large")
+                    return False
+            elif isinstance(data, dict):
+                try:
+                    size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                except Exception:
+                    await self._fail(KuukiError("protocol_error", "frame is not serializable"), 1002, "protocol error")
+                    return False
+                max_bytes = limits["max_auth_frame_bytes"] if unauth else limits["max_payload_bytes"]
+                if size > max_bytes:
+                    await self._fail(KuukiError("payload_too_large", "frame too large"), 1009, "frame too large")
+                    return False
 
         classified = self.hub.classify(data)
 
         if classified.protocol == "chunk/1":
             frame = self.chunker.feed(classified.frame)
+            err = self.chunker.pop_error()
+            if err is not None:
+                await self._fail(KuukiError(err["code"], err["message"]), int(err["close_code"]), err["message"])
+                return False
             if frame is None:
                 return True  # wait for more chunks
+            try:
+                frame_size = len(json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            except Exception:
+                await self._fail(KuukiError("protocol_error", "frame is not serializable"), 1002, "protocol error")
+                return False
+            if frame_size > self.hub.limits["max_payload_bytes"]:
+                await self._fail(KuukiError("payload_too_large", "chunked frame too large"), 1009, "frame too large")
+                return False
             classified = self.hub.classify(frame)
             if classified.protocol == "chunk/1":
                 await self._fail(KuukiError("protocol_error", "nested chunk envelope"), 1002, "protocol error")
@@ -625,6 +774,10 @@ class IngressChannel:
         last_ping = time.monotonic()
         try:
             while not self.closed:
+                if self._overflowed:
+                    await self._fail(KuukiError("overloaded", "ingress queue overflow", retryable=True),
+                                     1013, "queue overflow")
+                    break
                 now = time.monotonic()
                 if self.link_mode and (self.session is None or not self.session.authenticated):
                     if now >= auth_deadline:

@@ -331,9 +331,14 @@ class Peer(AsyncIOEventEmitter):
                       connectionId: str, message: ServerMessage) -> None:
         """Store messages without a set up connection, to be claimed later."""
         if connectionId not in self._lostMessages:
+            if len(self._lostMessages) >= 32:
+                oldest = next(iter(self._lostMessages))
+                self._lostMessages.pop(oldest, None)
             self._lostMessages[connectionId] = []
         message_list = self._lostMessages.get(connectionId)
         message_list.append(message)
+        if len(message_list) > 16:
+            del message_list[:-16]
 
     def _getMessages(self, connectionId: str) -> List[ServerMessage]:
         """Retrieve messages from lost message store."""

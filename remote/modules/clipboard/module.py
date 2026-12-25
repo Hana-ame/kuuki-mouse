@@ -1,9 +1,12 @@
 """clipboard.* ops: independent clipboard primitives plus in-memory snapshots."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from remote.core import InputCoordinator, KuukiError, OpRegistry, OpSpec, Param
+
+MAX_SNAPSHOT_CHARS = 100000
 
 
 def register_clipboard_ops(registry: OpRegistry, backend: Any, coordinator: InputCoordinator) -> None:
@@ -13,23 +16,25 @@ def register_clipboard_ops(registry: OpRegistry, backend: Any, coordinator: Inpu
 
     async def get_text(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         async with coordinator.locked():
-            text = backend.get_text()
+            text = await asyncio.to_thread(backend.get_text)
         return {"text": text, "chars": len(text)}
 
     async def set_text(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         text = args["text"]
         async with coordinator.locked():
-            backend.set_text(text)
+            await asyncio.to_thread(backend.set_text, text)
         return {"set": True, "chars": len(text)}
 
     async def clear(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         async with coordinator.locked():
-            backend.clear()
+            await asyncio.to_thread(backend.clear)
         return {"cleared": True}
 
     async def snapshot(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         async with coordinator.locked():
-            text = backend.get_text()
+            text = await asyncio.to_thread(backend.get_text)
+        if len(text) > MAX_SNAPSHOT_CHARS:
+            raise KuukiError("payload_too_large", "clipboard text too large to snapshot")
         counter[0] += 1
         sid = f"c{counter[0]}"
         snapshots[sid] = text
@@ -45,7 +50,7 @@ def register_clipboard_ops(registry: OpRegistry, backend: Any, coordinator: Inpu
             raise KuukiError("not_found", "clipboard snapshot not found", details={"snapshot_id": sid})
         text = snapshots[sid]
         async with coordinator.locked():
-            backend.set_text(text)
+            await asyncio.to_thread(backend.set_text, text)
         return {"restored": True, "snapshot_id": sid, "chars": len(text)}
 
     registry.register(OpSpec("clipboard.get_text", get_text, "读取剪贴板", "Read clipboard as UTF-16 text"))

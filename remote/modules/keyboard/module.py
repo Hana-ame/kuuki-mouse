@@ -36,9 +36,14 @@ def register_keyboard_ops(
 
     async def type_op(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         text = args["text"]
-        interval_ms = float(args.get("interval_ms", 0))
+        interval = max(0.0, float(args.get("interval_ms", 0)) / 1000.0)
+        chars = 0
         async with coordinator.locked():
-            chars = backend.type_text(text, interval=max(0.0, interval_ms / 1000.0))
+            for ch in text:
+                typed = backend.type_text(ch, interval=0.0)
+                chars += int(typed) if isinstance(typed, int) else (0 if ch == "\r" else 1)
+                if interval > 0:
+                    await asyncio.sleep(interval)
         return {"chars": chars}
 
     async def chord_op(args: dict[str, Any], session_id: str) -> dict[str, Any]:
@@ -90,8 +95,8 @@ def register_keyboard_ops(
         text = args["text"]
         restore = bool(args.get("restore_clipboard", False))
         async with coordinator.locked():
-            old = clipboard_backend.get_text() if restore else None
-            clipboard_backend.set_text(text)
+            old = await asyncio.to_thread(clipboard_backend.get_text) if restore else None
+            await asyncio.to_thread(clipboard_backend.set_text, text)
             ctrl = resolve_key("ctrl")
             v = resolve_key("v")
             try:
@@ -107,7 +112,7 @@ def register_keyboard_ops(
                 # Give the focused app a moment to read CF_UNICODETEXT before restoring.
                 await asyncio.sleep(0.08)
                 if old is not None:
-                    clipboard_backend.set_text(old)
+                    await asyncio.to_thread(clipboard_backend.set_text, old)
         return {"pasted": len(text), "method": "clipboard", "restored": restore}
 
     async def check_op(args: dict[str, Any], session_id: str) -> dict[str, Any]:

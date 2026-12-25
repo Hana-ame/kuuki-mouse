@@ -59,8 +59,9 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 }
 
 #views { flex: 1 1 auto; min-height: 0; display: flex; padding: 0 12px; }
-.view { display: none; width: 100%; min-height: 0; flex-direction: column; gap: 10px; }
+.view { display: none; width: 100%; min-height: 0; flex-direction: column; gap: 10px; -webkit-overflow-scrolling: touch; }
 .view.active { display: flex; }
+.keyboard-hint b { color: #a5f3fc; }
 
 /* ---------- mouse pad ---------- */
 .pad-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 0 0 auto; }

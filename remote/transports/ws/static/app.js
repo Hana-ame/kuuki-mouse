@@ -19,6 +19,9 @@
   }
   function setStatus(text) { $('statusText').textContent = text; }
   function setDot(cls) { $('connDot').className = 'dot ' + cls; }
+  function buzz(ms = 8) {
+    if (navigator.vibrate) { try { navigator.vibrate(ms); } catch {} }
+  }
   function showBanner(text) {
     const el = $('authBanner');
     if (!text) { el.classList.add('hidden'); return; }
@@ -303,8 +306,15 @@
     if (pointers.size === 0) {
       pad.classList.remove('active');
       if (gesture && !gesture.moved && (performance.now() - gesture.t0) < 260) {
-        const button = gesture.maxPointers >= 2 ? 'right' : 'left';
-        req('mouse.click', { button }).catch((err) => toast(err.message, true));
+        if (state.dragLocked && gesture.maxPointers === 1) {
+          // While drag-lock is active a single tap releases the held left button.
+          buzz(12);
+          toggleDrag();
+        } else {
+          const button = gesture.maxPointers >= 2 ? 'right' : 'left';
+          buzz(8);
+          req('mouse.click', { button }).catch((err) => toast(err.message, true));
+        }
       }
       gesture = null;
     }
@@ -350,7 +360,7 @@
 
   function clickButton(button) {
     req('mouse.click', { button }).catch((err) => toast(err.message, true));
-    if (navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+    buzz(8);
   }
   $('btn-left').addEventListener('click', () => clickButton('left'));
   $('btn-middle').addEventListener('click', () => clickButton('middle'));
@@ -387,6 +397,7 @@
     { token: 'ctrl', label: 'Ctrl', mod: 'ctrl' },
     { token: 'alt', label: 'Alt', mod: 'alt' },
     { token: 'cmd', label: 'Win', mod: 'cmd' },
+    { token: 'ime', label: '中/英', key: 'shift' },
     { token: 'tab', label: 'Tab', key: 'tab' },
     { token: 'backspace', label: '⌫', key: 'backspace' },
     { token: 'enter', label: 'Enter', key: 'enter' },
@@ -432,6 +443,15 @@
         b.addEventListener('click', () => sendKeyToken(item.key));
       }
       modStrip.appendChild(b);
+    }
+    const hint = $('kbdHint');
+    if (hint) {
+      if (stickyMods.size) {
+        const names = { ctrl: 'Ctrl', alt: 'Alt', cmd: 'Win' };
+        hint.innerHTML = `组合键待命：<b>${[...stickyMods].map((m) => names[m] || m).join(' + ')}</b> + 点击按键`;
+      } else {
+        hint.innerHTML = 'Google 拼音式布局 · 单键直发电脑<br>点 Ctrl / Alt / Win 再点键 = 组合键（如 Ctrl+C）';
+      }
     }
   }
 

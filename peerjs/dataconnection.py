@@ -263,7 +263,7 @@ class DataConnection(BaseConnection):
         log.debug('Serialization: %r', self.serialization)
 
         if self.serialization == SerializationType.JSON:
-            log.warning('DataConnection sending JSON data: \n%r', data)
+            log.debug('DataConnection sending JSON data: \n%r', data)
             # PeerJS browser JSON channel (eQ) encodes JSON to UTF-8 bytes and
             # decodes incoming ArrayBuffer via TextDecoder; send bytes, not str.
             await self._bufferedSend(self.stringify(data).encode("utf-8"))

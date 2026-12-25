@@ -30,6 +30,28 @@ from remote.core.ingress import (
 log = logging.getLogger("kuuki.agent.peerjs")
 
 
+async def _graceful_close_conn(conn: Any, grace_s: float = 0.2) -> None:
+    """Let queued DataChannel frames (error/close) drain before teardown.
+
+    aiortc's RTCPeerConnection.close() tears the SCTP association down
+    immediately, so frames passed to RTCDataChannel.send() just before close
+    can be dropped before hitting the wire. Wait briefly for bufferedAmount to
+    reach zero, then give SCTP a short send window, and only then close.
+    """
+    deadline = time.monotonic() + 0.3
+    try:
+        dc = getattr(conn, "dataChannel", None)
+        while dc is not None and getattr(dc, "bufferedAmount", 0) > 0 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(max(0.0, grace_s))
+    except Exception:
+        pass
+    try:
+        await conn.close()
+    except Exception:
+        pass
+
+
 class PeerJsPadTransport:
     """Thin PeerJS source: broker registration + DataConnection -> ingress."""
 
@@ -265,12 +287,28 @@ class PeerJsPadTransport:
                     self._peer_attempts.pop(k, None)
 
         cid = f"{peer_id or 'peer'}#{next(self._conn_seq)}"
+        last_send = 0.0
+
+        async def send_conn(obj: Any) -> None:
+            nonlocal last_send
+            last_send = time.monotonic()
+            await conn.send(obj)
+
+        async def close_conn() -> None:
+            if last_send and time.monotonic() - last_send < 1.0:
+                await _graceful_close_conn(conn)
+                return
+            try:
+                await conn.close()
+            except Exception:
+                pass
+
         try:
             channel = self.ingress.open_channel(
                 "peerjs",
                 cid,
-                send=conn.send,
-                close=conn.close,
+                send=send_conn,
+                close=close_conn,
                 meta={"peerId": peer_id},
             )
         except Exception as exc:

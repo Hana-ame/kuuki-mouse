@@ -98,3 +98,42 @@ def test_bind_on_already_open_channel_sets_open_and_keeps_message_listener():
         assert len(dc._listeners.get("message", [])) == 1
 
     asyncio.run(run())
+
+
+def test_graceful_close_waits_before_teardown_and_always_closes():
+    from remote.transports.peerjs.adapter import _graceful_close_conn
+
+    async def run():
+        class DC:
+            bufferedAmount = 0
+
+        class Conn:
+            dataChannel = DC()
+            closed = False
+
+            async def close(self):
+                self.closed = True
+
+        conn = Conn()
+        t0 = asyncio.get_running_loop().time()
+        await _graceful_close_conn(conn, grace_s=0.05)
+        elapsed = asyncio.get_running_loop().time() - t0
+        assert conn.closed is True
+        assert elapsed >= 0.045
+
+        # A broken dataChannel accessor must never prevent teardown.
+        class BrokenConn:
+            closed = False
+
+            @property
+            def dataChannel(self):
+                raise RuntimeError("gone")
+
+            async def close(self):
+                self.closed = True
+
+        broken = BrokenConn()
+        await _graceful_close_conn(broken, grace_s=0.01)
+        assert broken.closed is True
+
+    asyncio.run(run())

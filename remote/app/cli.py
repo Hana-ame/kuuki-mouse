@@ -123,11 +123,21 @@ async def serve(config: AppConfig, transport: PeerJsPadTransport) -> int:
         return 2
     url = pair_url(config.room, config.token)
     print_pairing(url, config.room, transport.peer_id, config)
+    failed_task = asyncio.create_task(transport.wait_failed())
     try:
-        await asyncio.Event().wait()
+        await failed_task
+        detail = f" ({transport.last_error})" if transport.last_error else ""
+        print(f"PeerJS 注册失败或超时{detail}；检查网络/0.peerjs.com，或换一个 --room", file=sys.stderr, flush=True)
+        return 2
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
+        if not failed_task.done():
+            failed_task.cancel()
+            try:
+                await failed_task
+            except (asyncio.CancelledError, Exception):
+                pass
         await transport.close()
         cleanup_qr_file(config)
     return 0

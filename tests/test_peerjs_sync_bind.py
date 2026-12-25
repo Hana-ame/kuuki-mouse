@@ -100,6 +100,14 @@ def test_bind_on_already_open_channel_sets_open_and_keeps_message_listener():
     asyncio.run(run())
 
 
+def test_peerjs_server_message_parses_id_takeover():
+    from peerjs.servermessage import ServerMessage
+    from peerjs.enums import ServerMessageType
+
+    msg = ServerMessage.from_json('{"type":"ID-TAKEOVER"}')
+    assert msg.type is ServerMessageType.IdTakeOver
+
+
 def test_graceful_close_waits_before_teardown_and_always_closes():
     from remote.transports.peerjs.adapter import _graceful_close_conn
 

@@ -231,6 +231,12 @@ class Peer(AsyncIOEventEmitter):
             await self._abort(PeerErrorType.UnavailableID,
                               f'ID "${self.id}" is taken')
 
+        # Public broker told us another peer has taken over our ID.
+        @server_messenger.once(ServerMessageType.IdTakeOver)
+        async def _on_server_idtakeover():
+            await self._abort(PeerErrorType.UnavailableID,
+                              f'ID "${self.id}" is taken (ID-TAKEOVER)')
+
         # The given API key cannot be found.
         @server_messenger.once(ServerMessageType.InvalidKey)
         async def _on_server_invalidkey():

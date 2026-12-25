@@ -222,6 +222,10 @@ class PeerJsPadTransport:
                 task.cancel()
             await asyncio.gather(t_ready, t_failed, return_exceptions=True)
 
+    async def wait_failed(self) -> None:
+        """Wait until a fatal transport error (e.g. ID taken) occurs."""
+        await self._failed.wait()
+
     async def close(self) -> None:
         self._closing = True
         if self._reregister_task is not None and not self._reregister_task.done():

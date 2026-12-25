@@ -1,15 +1,20 @@
-"""Runtime config for the local phone pad server."""
+"""Runtime config for the local phone pad controlled end (PeerJS)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
 class AppConfig:
-    host: str = "0.0.0.0"
-    port: int = 8788
+    room: str = ""
     token: str | None = None
     token_required: bool = True
-    advertise_ip: str | None = None
+    peer_prefix: str = "kuuki-mouse"
+    secure: bool = True
+    peer_host: str | None = None
+    peer_port: int | None = None
+    peer_path: str | None = None
+    ice_servers: Any = None
     qr: bool = True
     qr_file: str = "pair_pad.png"

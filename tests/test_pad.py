@@ -1,7 +1,7 @@
-"""End-to-end tests for the new local pad server (Link v1 over local WebSocket).
+"""Tests for the new controlled-end pad (Link v1 over PeerJS, no local HTTP/WS).
 
-Runs against an ephemeral 127.0.0.1 port with fake input backends, so it never
-touches the real mouse/keyboard/clipboard.
+These tests use an in-memory fake PeerJS Peer/DataConnection so they never
+touch the public broker, the network, or the real mouse/keyboard/clipboard.
 """
 from __future__ import annotations
 
@@ -9,12 +9,13 @@ import asyncio
 import json
 import time
 
-import aiohttp
-import pytest
+from peerjs.enums import ConnectionEventType, PeerEventType
 
 from remote.app.bootstrap import build_runtime
+from remote.app.cli import PAGE_URL, pair_url
 from remote.app.config import AppConfig
-from remote.transports.ws import WsPadTransport
+from remote.transports.peerjs import FrameChunker, PeerJsPadTransport
+from remote.transports.peerjs.adapter import CHUNK_CHARS, encode_frames
 
 
 class FakeMouse:
@@ -94,8 +95,62 @@ class FakeClipboard:
         return True
 
 
+class FakeConn:
+    """Minimal PeerJS DataConnection: server->client via send(), client->server via emit(Data)."""
+
+    def __init__(self, peer_id="phone"):
+        self.peerId = peer_id
+        self.handlers: dict = {}
+        self.inbox: asyncio.Queue = asyncio.Queue()
+        self.sent: list[dict] = []
+        self.open = True
+        self.closed = False
+
+    def on(self, ev, fn):
+        self.handlers.setdefault(ev, []).append(fn)
+
+    def emit(self, ev, *args):
+        for fn in list(self.handlers.get(ev, [])):
+            fn(*args)
+
+    async def send(self, data):
+        assert self.open, "fake connection is not open"
+        self.sent.append(data)
+        self.inbox.put_nowait(data)
+
+    async def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.open = False
+        self.emit(ConnectionEventType.Close)
+
+
+class FakePeer:
+    def __init__(self, peer_id, opts):
+        self.peer_id = peer_id
+        self.opts = opts
+        self.handlers: dict = {}
+        self.destroyed = False
+        self.started = False
+
+    def on(self, ev, fn):
+        self.handlers.setdefault(ev, []).append(fn)
+
+    def emit(self, ev, *args):
+        for fn in list(self.handlers.get(ev, [])):
+            fn(*args)
+
+    async def start(self):
+        self.started = True
+        self.emit(PeerEventType.Open, self.peer_id)
+
+    async def destroy(self):
+        self.destroyed = True
+
+
 class Harness:
-    def __init__(self, token="tok-123", token_required=True):
+    def __init__(self, token="tok-123", token_required=True, room="ABCDE"):
         self.mouse = FakeMouse()
         self.keyboard = FakeKeyboard()
         self.clipboard = FakeClipboard("initial-clip")
@@ -104,66 +159,67 @@ class Harness:
             keyboard_backend=self.keyboard,
             clipboard_backend=self.clipboard,
         )
-        self.config = AppConfig(host="127.0.0.1", port=0, token=token,
+        self.config = AppConfig(room=room, token=token,
                                 token_required=token_required, qr=False)
-        self.transport = WsPadTransport(self.config, self.runtime.router, self.runtime.coordinator)
-        self.runner = None
-        self.site = None
-        self.base_url = ""
-        self.client_sessions: list[aiohttp.ClientSession] = []
+        self.peers: list[FakePeer] = []
+
+        def factory(pid, opts):
+            p = FakePeer(pid, opts)
+            self.peers.append(p)
+            return p
+
+        self.transport = PeerJsPadTransport(
+            self.config, self.runtime.router, self.runtime.coordinator,
+            peer_factory=factory,
+        )
 
     async def start(self):
-        self.runner = aiohttp.web.AppRunner(
-            self.transport.make_app(), access_log=None, shutdown_timeout=0.2
-        )
-        await self.runner.setup()
-        self.site = aiohttp.web.TCPSite(self.runner, "127.0.0.1", 0)
-        await self.site.start()
-        port = self.site._server.sockets[0].getsockname()[1]
-        self.base_url = f"http://127.0.0.1:{port}"
+        await self.transport.start()
+        assert await self.transport.wait_ready(timeout=1.0)
         return self
 
     async def stop(self):
-        for s in self.client_sessions:
-            try:
-                await s.close()
-            except Exception:
-                pass
-        self.client_sessions.clear()
-        if self.runner is not None:
-            await self.runner.cleanup()
+        await self.transport.close()
+        await asyncio.sleep(0.02)
+
+    def connect(self, peer_id="phone") -> "Client":
+        assert self.peers, "fake peer was not created"
+        conn = FakeConn(peer_id)
+        self.peers[-1].emit(PeerEventType.Connection, conn)
+        return Client(conn)
 
 
 class Client:
-    def __init__(self, ws):
-        self.ws = ws
+    def __init__(self, conn: FakeConn):
+        self.conn = conn
         self.seen: list[dict] = []
+        self._chunker = FrameChunker()
         self._id = 0
 
-    @classmethod
-    async def connect(cls, harness: Harness, path="/ws"):
-        session = aiohttp.ClientSession()
-        harness.client_sessions.append(session)
-        ws = await session.ws_connect(
-            harness.base_url + path, timeout=aiohttp.ClientWSTimeout(ws_close=1.0)
-        )
-        c = cls(ws)
-        c._session = session
-        return c
-
     async def close(self):
-        await self.ws.close()
-        await self._session.close()
+        await self.conn.close()
+        await asyncio.sleep(0.02)
+
+    def send_chunks(self, frame):
+        """Simulate the browser's peerSend(): split large frames with __kuuki_chunk."""
+        for part in encode_frames(frame):
+            self.conn.emit(ConnectionEventType.Data, part)
 
     async def send(self, frame):
-        await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
+        self.send_chunks(frame)
+        await asyncio.sleep(0)
 
     async def recv(self, timeout=3.0):
-        msg = await self.ws.receive(timeout=timeout)
-        assert msg.type == aiohttp.WSMsgType.TEXT, f"unexpected ws msg: {msg.type} {msg.data!r}"
-        frame = json.loads(msg.data)
-        self.seen.append(frame)
-        return frame
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            assert left > 0, f"timed out waiting for frame; sent={self.conn.sent[-5:]}"
+            raw = await asyncio.wait_for(self.conn.inbox.get(), timeout=left)
+            msg = self._chunker.feed(raw)
+            if msg is None:
+                continue
+            self.seen.append(msg)
+            return msg
 
     async def recv_until(self, predicate, timeout=4.0, auto_pong=True):
         loop = asyncio.get_running_loop()
@@ -212,94 +268,90 @@ def run(coro):
     return asyncio.run(coro)
 
 
-async def _start(harness: Harness):
-    return await harness.start()
+# ---------------- static web page / pairing URL ----------------
+def test_github_pages_assets_and_pairing_url():
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parent.parent / "web"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    css = (web / "style.css").read_text(encoding="utf-8")
+    js = (web / "app.js").read_text(encoding="utf-8")
+    assert "kuuki pad" in html
+    assert "Google 拼音" in html
+    assert 'id="touchpad"' in html and 'id="keyboard"' in html and 'id="airToggle"' in html
+    assert 'href="style.css"' in html and 'src="app.js"' in html
+    assert 'src="vendor/peerjs.min.js"' in html
+    assert "/static/" not in html
+    assert ".kbd-row" in css
+    assert "Mahony" in js
+    assert "new Peer()" in js and "peer.connect(" in js
+    assert "serialization: 'json'" in js
+    assert "WebSocket" not in js and "/ws" not in js and "location.host" not in js
+    assert (web / "vendor" / "peerjs.min.js").stat().st_size > 50000
+    assert pair_url("ABCDE", "tok-1") == f"{PAGE_URL}#/ABCDE?token=tok-1"
+    assert PAGE_URL == "https://hana-ame.github.io/kuuki-mouse/"
+    desc = PeerJsPadTransport(
+        AppConfig(room="ABCDE", token="x", token_required=True),
+        _dummy_router(), _dummy_coordinator(),
+    ).describe()
+    assert desc["transport"] == "peerjs"
+    assert desc["listening_socket"] is False
+    assert desc["peer_id"] == "kuuki-mouse-ABCDE"
 
 
-async def _stop(h: Harness):
-    await h.stop()
-    await asyncio.sleep(0.05)
+def _dummy_router():
+    return object()
 
 
-# ---------------- static page / health ----------------
-def test_static_pages_and_health():
-    async def go():
-        h = await _start(Harness(token="secret-token"))
-        try:
-            async with aiohttp.ClientSession() as s:
-                async with s.get(h.base_url + "/") as r:
-                    assert r.status == 200
-                    html = await r.text()
-                    assert "kuuki pad" in html
-                    assert "Google 拼音" in html
-                    assert 'id="touchpad"' in html
-                    assert 'id="keyboard"' in html
-                    assert 'id="airToggle"' in html
-                async with s.get(h.base_url + "/static/style.css") as r:
-                    assert r.status == 200
-                    assert ".kbd-row" in await r.text()
-                async with s.get(h.base_url + "/static/app.js") as r:
-                    assert r.status == 200
-                    js = await r.text()
-                    assert "Mahony" in js
-                    assert "device" in js and "motion" in js
-                async with s.get(h.base_url + "/health") as r:
-                    assert r.status == 200
-                    body = await r.text()
-                    assert "secret-token" not in body
-                    assert json.loads(body)["ok"] is True
-                async with s.get(h.base_url + "/static/../app.py") as r:
-                    assert r.status == 404
-        finally:
-            await _stop(h)
-    run(go())
+def _dummy_coordinator():
+    return object()
 
 
 # ---------------- auth ----------------
 def test_auth_bad_token_closes_1008():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             res = await c.auth(token="wrong", expect_ok=False)
             assert res["error"]["code"] == "unauthorized"
             close = await c.recv_until(lambda f: f.get("k") == "close")
             assert close["code"] == 1008
             await c.close()
         finally:
-            await _stop(h)
+            await h.stop()
     run(go())
 
 
 def test_auth_success_and_no_token_server():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             result = await c.auth()
             assert result["protocol"] == 1
             assert result["session"].startswith("s-")
             assert result["server"]["name"] == "kuuki-agent"
             await c.close()
         finally:
-            await _stop(h)
+            await h.stop()
 
-        h2 = await _start(Harness(token="", token_required=False))
+        h2 = await Harness(token="", token_required=False).start()
         try:
-            c2 = await Client.connect(h2)
+            c2 = h2.connect()
             result = await c2.auth(token="")
             assert result["session"].startswith("s-")
             await c2.close()
         finally:
-            await _stop(h2)
+            await h2.stop()
     run(go())
 
 
 def test_auth_required_first_frame_and_timeout():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             await c.send({"v": 1, "k": "req", "id": 99, "op": "system.info", "args": {}})
             res = await c.recv_until(lambda f: f.get("k") == "res" and f.get("id") == 99)
             assert res["ok"] is False and res["error"]["code"] == "unauthorized"
@@ -307,29 +359,29 @@ def test_auth_required_first_frame_and_timeout():
             assert close["code"] == 1008
             await c.close()
         finally:
-            await _stop(h)
+            await h.stop()
 
         h2 = Harness()
         h2.transport.limits["auth_timeout_ms"] = 180
-        await _start(h2)
+        await h2.start()
         try:
-            c2 = await Client.connect(h2)
-            res = await c2.recv_until(lambda f: f.get("k") == "res", timeout=2.0)
+            c2 = h2.connect()
+            res = await c2.recv_until(lambda f: f.get("k") == "res", timeout=2.5)
             assert res["ok"] is False and res["error"]["code"] == "unauthorized"
-            close = await c2.recv_until(lambda f: f.get("k") == "close", timeout=2.0)
+            close = await c2.recv_until(lambda f: f.get("k") == "close", timeout=2.5)
             assert close["code"] == 1008
             await c2.close()
         finally:
-            await _stop(h2)
+            await h2.stop()
     run(go())
 
 
 # ---------------- request ops ----------------
 def test_ping_info_describe_and_errors():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             await c.auth()
             pong = await c.request("system.ping", {"ts": 123, "echo": False})
             assert pong == {"ts": 123, "echo": False}
@@ -347,20 +399,19 @@ def test_ping_info_describe_and_errors():
             assert err["code"] == "bad_request"
             err = await c.request("mouse.move_rel", {"dx": "x", "dy": 1}, expect_ok=False)
             assert err["code"] == "bad_request"
-            # explicit falsy args accepted in system.ping
             pong2 = await c.request("system.ping", {"ts": 0, "echo": ""})
             assert pong2 == {"ts": 0, "echo": ""}
             await c.close()
         finally:
-            await _stop(h)
+            await h.stop()
     run(go())
 
 
-def test_mouse_keyboard_clipboard_ops_over_ws():
+def test_mouse_keyboard_clipboard_ops_over_peerjs_fake():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             await c.auth()
             # mouse
             r = await c.request("mouse.move_rel", {"dx": 10.6, "dy": -5.2})
@@ -382,7 +433,6 @@ def test_mouse_keyboard_clipboard_ops_over_ws():
             await c.request("keyboard.key", {"key": "a", "action": "release"})
             r = await c.request("keyboard.chord", {"keys": ["ctrl", "c"], "hold_ms": 0})
             assert r["keys"] == ["ctrl", "c"]
-            # last chord presses ctrl then c, releases c then ctrl
             tail = [(k, getattr(v, "name", v)) for k, v in h.keyboard.calls[-4:]]
             assert tail == [("press", "ctrl"), ("press", "c"), ("release", "c"), ("release", "ctrl")]
 
@@ -412,20 +462,39 @@ def test_mouse_keyboard_clipboard_ops_over_ws():
             supported = {x["key"]: x["supported"] for x in r["keys"]}
             assert supported == {"ctrl": True, "nope": False, "f13": True}
 
-            # rejected key name
             err = await c.request("keyboard.key", {"key": "not-a-key"}, expect_ok=False)
             assert err["code"] == "bad_request"
             await c.close()
         finally:
-            await _stop(h)
+            await h.stop()
+    run(go())
+
+
+def test_chunked_frames_both_directions():
+    async def go():
+        h = await Harness().start()
+        try:
+            c = h.connect()
+            await c.auth()
+            text = ("你好世界😀" * 600) + "END"
+            assert len(json.dumps(text, ensure_ascii=False)) > CHUNK_CHARS * 2
+            await c.request("clipboard.set_text", {"text": text}, deadline_ms=10000)
+            assert h.clipboard.text == text
+            r = await c.request("clipboard.get_text", {}, deadline_ms=10000)
+            assert r["text"] == text and r["chars"] == len(text)
+            # server actually split the large response into chunk envelopes
+            assert any(isinstance(m, dict) and "__kuuki_chunk" in m for m in c.conn.sent)
+            await c.close()
+        finally:
+            await h.stop()
     run(go())
 
 
 def test_disconnect_releases_pressed_buttons_and_keys():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             await c.auth()
             await c.request("mouse.down", {"button": "left"})
             await c.request("keyboard.key", {"key": "shift", "action": "press"})
@@ -440,15 +509,15 @@ def test_disconnect_releases_pressed_buttons_and_keys():
             assert ("up", "left") in h.mouse.calls
             assert ("release", "shift") in h.keyboard.calls
         finally:
-            await _stop(h)
+            await h.stop()
     run(go())
 
 
-def test_cancel_and_protocol_errors_and_ping():
+def test_cancel_protocol_errors_ping_and_binary_ignored():
     async def go():
-        h = await _start(Harness())
+        h = await Harness().start()
         try:
-            c = await Client.connect(h)
+            c = h.connect()
             await c.auth()
             # cancel keyboard.hold
             await c.send({"v": 1, "k": "req", "id": 50, "op": "keyboard.hold",
@@ -457,46 +526,43 @@ def test_cancel_and_protocol_errors_and_ping():
             await c.send({"v": 1, "k": "cancel", "id": 50})
             res = await c.recv_until(lambda f: f.get("k") == "res" and f.get("id") == 50)
             assert res["ok"] is False and res["error"]["code"] == "cancelled"
-            # key has been released by finally
             assert any(k == "release" and getattr(v, "name", v) == "a" for k, v in h.keyboard.calls)
 
-            # invalid json -> protocol error + close
-            await c.ws.send_str("{not json")
-            res = await c.recv_until(lambda f: f.get("k") == "res")
+            # unexpected frame kind -> protocol_error + close 1002
+            await c.send({"v": 1, "k": "bogus", "id": 51})
+            res = await c.recv_until(lambda f: f.get("k") == "res" and f.get("id") == 51)
             assert res["ok"] is False and res["error"]["code"] == "protocol_error"
             close = await c.recv_until(lambda f: f.get("k") == "close")
             assert close["code"] == 1002
             await c.close()
         finally:
-            await _stop(h)
+            await h.stop()
 
         # server ping
         h2 = Harness()
         h2.transport.limits["ping_interval_ms"] = 120
         h2.transport.limits["idle_timeout_ms"] = 5000
-        await _start(h2)
+        await h2.start()
         try:
-            c2 = await Client.connect(h2)
+            c2 = h2.connect()
             await c2.auth()
-            ping = await c2.recv_until(lambda f: f.get("k") == "ping", auto_pong=True, timeout=2)
+            ping = await c2.recv_until(lambda f: f.get("k") == "ping", auto_pong=True, timeout=3)
             assert "ts" in ping
             r = await c2.request("system.ping", {"ts": 1, "echo": "ok"})
             assert r == {"ts": 1, "echo": "ok"}
             await c2.close()
         finally:
-            await _stop(h2)
+            await h2.stop()
 
-        # binary rejected
-        h3 = await _start(Harness())
+        # binary DataChannel data ignored without crashing
+        h3 = await Harness().start()
         try:
-            c3 = await Client.connect(h3)
+            c3 = h3.connect()
             await c3.auth()
-            await c3.ws.send_bytes(b"\x00\x01")
-            res = await c3.recv_until(lambda f: f.get("k") == "res")
-            assert res["ok"] is False and res["error"]["code"] == "protocol_error"
-            close = await c3.recv_until(lambda f: f.get("k") == "close")
-            assert close["code"] == 1002
+            c3.conn.emit(ConnectionEventType.Data, b"\x00\x01")
+            r = await c3.request("system.ping", {"ts": 0, "echo": "still-alive"})
+            assert r == {"ts": 0, "echo": "still-alive"}
             await c3.close()
         finally:
-            await _stop(h3)
+            await h3.stop()
     run(go())

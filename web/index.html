@@ -1,78 +1,109 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>kuuki-mouse 手机遥控</title>
-    <link rel="stylesheet" href="style.css">
-    <script nomodule>document.documentElement.classList.add('no-module');</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>kuuki mouse pad</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div id="app">
-        <header>
-            <h1>kuuki-mouse</h1>
-            <p id="status">未配对</p>
-        </header>
-
-        <section id="pair" class="card">
-            <!-- 直接访问页面 (没扫二维码) 时显示: 手打 5 位大写房间码在手机上是折磨,
-                 得告诉他其实不用打 —— 电脑上 --qr 扫一下就都填好了 -->
-            <p id="pairHint" class="hint hidden">
-                在电脑上跑 <code>python -m remote --qr</code>, 扫它打印的二维码 —— 房间码和
-                token 会自动填好。手动输入只在没得扫的时候用。
-            </p>
-            <label for="roomInput">房间码</label>
-            <input id="roomInput" placeholder="ABCDE" autocomplete="off" autocapitalize="characters" maxlength="8">
-            <label for="tokenInput">Token (主机设了 <code>--token</code> 才要填)</label>
-            <input id="tokenInput" type="password" placeholder="留空 = 主机没设 token" autocomplete="off">
-            <button id="pairBtn">开始配对</button>
-        </section>
-
-        <section id="control" class="card hidden">
-            <div class="row">
-                <button id="calibrateBtn">校准姿态</button>
-                <button id="modeBtn">✍ 输入</button>
-            </div>
-            <div class="row3">
-                <button id="clickBtn" class="big">左键</button>
-                <button id="midBtn">中键</button>
-                <button id="rightBtn">右键</button>
-            </div>
-            <div class="row2">
-                <button id="wheelUpBtn">滚轮 ↑</button>
-                <button id="wheelDownBtn">滚轮 ↓</button>
-            </div>
-
-            <div id="inputArea" class="hidden">
-                <textarea id="textInput" rows="2" placeholder="在这里打字(可用手机拼音输入法), 每个字符立即发送到电脑; 空框按退格=PC退格"></textarea>
-                <div id="keyboard"></div>
-            </div>
-        </section>
-
-        <section id="sensors" class="card hidden">
-            <div>加速度(含重力): <span id="accel">-</span></div>
-            <div>姿态(αβγ): <span id="orient">-</span></div>
-            <div>角速度(rad/s): <span id="rot">-</span></div>
-            <div>通道: <span id="chan">-</span></div>
-        </section>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">K</span>
+      <div>
+        <b>kuuki pad</b>
+        <small id="statusText">正在连接本机…</small>
+      </div>
     </div>
+    <div class="top-actions"><span id="connDot" class="dot off"></span></div>
+  </header>
 
-    <!-- 两个库都自托管在 vendor/, 不再从 unpkg 拉。
-         unpkg 在国内经常连不上/极慢, 而 <script src> 是阻塞渲染的 —— 卡在 CDN 上
-         的表现就是页面白屏等超时。peerjs 更是缺了就整个页面废 (mqtt 那个脚本自己
-         有 typeof 容错, 只是没有兜底通道)。 -->
-    <script src="vendor/peerjs.min.js"></script>
-    <script>
-        // vendor 没加载出来 (部署漏文件 / 仓库没带上) 就退回 CDN, 有网总比白屏强
-        if (typeof Peer === 'undefined') {
-            document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');
-        }
-    </script>
-    <!-- mqtt 只是兜底通道, 用 defer 不挡着首屏; 加载失败 script.js 会自己跳过 -->
-    <script src="vendor/mqtt.min.js" defer></script>
-    <!-- 也得 defer: defer 脚本按文档顺序执行, 而普通 script 会立刻跑 ——
-         只给 mqtt 加 defer 的话 script.js 反而先执行, 那时 mqtt 还没定义,
-         connectMqtt() 直接跳过, 兜底通道就没了。 -->
-    <script src="script.js" defer></script>
+  <div id="authBanner" class="banner hidden"></div>
+
+  <main id="views">
+    <section id="view-mouse" class="view active">
+      <div class="pad-tools">
+        <label>灵敏度 <input id="padSensitivity" type="range" min="50" max="300" value="130" step="5"><span id="padSensVal">1.3×</span></label>
+        <span id="padStat" class="pad-stat">触摸板</span>
+      </div>
+      <div id="touchpad" class="touchpad" aria-label="鼠标触摸板">
+        <div class="touchpad-hint">
+          <b>单指滑动移动鼠标</b><br>
+          轻点 = 左键 · 双指滑动 = 滚轮<br>
+          拖动锁定 = 按住左键移动（锁定后点按触摸板解锁）
+        </div>
+        <div class="drag-overlay">拖动锁定中 · 再次点击解锁</div>
+      </div>
+      <div class="pad-buttons">
+        <div class="mouse-row">
+          <button id="btn-left" class="btn-mouse primary-l">左键</button>
+          <button id="btn-middle" class="btn-mouse">中键</button>
+          <button id="btn-right" class="btn-mouse">右键</button>
+        </div>
+        <div class="mouse-row four">
+          <button id="btn-drag" class="btn-mouse small">拖动锁定：关</button>
+          <button id="btn-wheel-up" class="btn-mouse small">滚轮 ↑</button>
+          <button id="btn-wheel-down" class="btn-mouse small">滚轮 ↓</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-keys" class="view">
+      <div id="modStrip" class="mod-strip"></div>
+      <div id="keyboard" class="kbd"></div>
+      <div id="kbdHint" class="keyboard-hint">Google 拼音式布局 · 单键直发电脑<br>点 Ctrl / Alt / Win 再点键 = 组合键（如 Ctrl+C）</div>
+    </section>
+
+    <section id="view-text" class="view">
+      <div class="text-head">用手机系统/Google 拼音输入法打完，点“发送到电脑”，整段经剪贴板粘贴（中文、emoji 正确）。</div>
+      <textarea id="textInput" placeholder="在这里用手机输入法打字…" rows="5" autocomplete="off" autocorrect="on" spellcheck="false"></textarea>
+      <div class="text-actions">
+        <button id="btn-send-text" class="primary">发送到电脑（粘贴）</button>
+        <button id="btn-set-clipboard">设为电脑剪贴板</button>
+        <button id="btn-read-clipboard">读取电脑剪贴板</button>
+        <button id="btn-clear-text">清空</button>
+      </div>
+      <div id="textStatus" class="hint"></div>
+    </section>
+
+    <section id="view-air" class="view">
+      <div class="air-head">
+        <h3>空气鼠标 <span class="badge">可选</span></h3>
+        <p>默认关闭。开启后请求运动传感器权限，用陀螺仪 + 重力融合的姿态控制鼠标（和旧版空气鼠标同一套 Mahony 姿态算法）；不开启不影响触摸板。本页由 GitHub Pages 提供（HTTPS），支持传感器的手机浏览器可正常授权。</p>
+      </div>
+      <label class="switch-row">
+        <span>启用空气鼠标</span>
+        <input type="checkbox" id="airToggle">
+        <span class="slider"></span>
+      </label>
+      <div class="air-actions">
+        <button id="btn-air-calibrate" disabled>校准姿态</button>
+        <span id="airStatus" class="hint">未开启</span>
+      </div>
+      <label class="slider-row">灵敏度 <input id="airSensitivity" type="range" min="100" max="300" value="100" step="5"><span id="airSensitivityVal">1.0×</span></label>
+      <div id="airReadout" class="air-readout">accel: -<br>orient: -</div>
+    </section>
+  </main>
+
+  <nav id="tabs" class="tabbar">
+    <button class="tab active" data-tab="mouse">鼠标</button>
+    <button class="tab" data-tab="keys">键盘</button>
+    <button class="tab" data-tab="text">文本</button>
+    <button class="tab" data-tab="air">空气鼠标</button>
+  </nav>
+  <div id="toast" class="toast"></div>
+</div>
+<script src="vendor/peerjs.min.js"></script>
+<script>
+  // vendor 没加载出来就退回 CDN，避免白屏
+  if (typeof Peer === 'undefined') {
+    document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>');
+  }
+</script>
+<script src="app.js"></script>
 </body>
 </html>

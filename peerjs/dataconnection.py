@@ -73,7 +73,7 @@ class DataConnection(BaseConnection):
         self._negotiator: Negotiator = None
         self.stringify = lambda data: json.dumps(data)
         self.parse = lambda jsn: json.loads(jsn)
-        self._buffer: []
+        self._buffer = []
         self._bufferSize = 0
         self._buffering = False
         self._chunkedData = {}
@@ -264,7 +264,9 @@ class DataConnection(BaseConnection):
 
         if self.serialization == SerializationType.JSON:
             log.warning('DataConnection sending JSON data: \n%r', data)
-            await self._bufferedSend(self.stringify(data))
+            # PeerJS browser JSON channel (eQ) encodes JSON to UTF-8 bytes and
+            # decodes incoming ArrayBuffer via TextDecoder; send bytes, not str.
+            await self._bufferedSend(self.stringify(data).encode("utf-8"))
         # Blob is a JavaScript browser type. Not supported in Python.
         # elif \
         #     self.serialization == SerializationType.Binary or \
@@ -287,8 +289,8 @@ class DataConnection(BaseConnection):
 
     async def _bufferedSend(self, msg: any) -> None:
         if self._buffering or not await self._trySend(msg):
-            self._buffer.push(msg)
-            self._bufferSize = self._buffer.length
+            self._buffer.append(msg)
+            self._bufferSize = len(self._buffer)
 
     async def _trySend(self, msg) -> bool:
         """Return true if the send succeeds."""
@@ -303,7 +305,7 @@ class DataConnection(BaseConnection):
                 # wait for 50ms before trying buffer
                 await asyncio.sleep(0.05)
                 self._buffering = False
-                self._tryBuffer()
+                await self._tryBuffer()
             asyncio.create_task(delayBuf())
             return False
         try:
@@ -316,19 +318,19 @@ class DataConnection(BaseConnection):
             return False
         return True
 
-    def _tryBuffer(self) -> None:
+    async def _tryBuffer(self) -> None:
         """Try to send the first message in the buffer."""
         if not self.open:
             return
-        if self._buffer.length == 0:
+        if len(self._buffer) == 0:
             return
 
         msg = self._buffer[0]
 
-        if self._trySend(msg):
-            self._buffer.shift()
-            self._bufferSize = self._buffer.length
-            self._tryBuffer()
+        if await self._trySend(msg):
+            self._buffer.pop(0)
+            self._bufferSize = len(self._buffer)
+            await self._tryBuffer()
 
     # def _sendChunks(self, blob: Blob) -> None:
     #     blobs = util.chunk(blob)

@@ -37,6 +37,14 @@ class Socket(AsyncIOEventEmitter):
         self._messagesQueue: list = []
         self._websocket: websockets.client.WebSocketClientProtocol = None
         self._receiver: asyncio.Task = None
+        # PeerJS server closes sockets that don't send application-level
+        # {"type":"HEARTBEAT"} within pingInterval. Accept either ms or seconds
+        # because callers historically passed both 5000 and 5.
+        if pingInterval and pingInterval > 100:
+            self._heartbeat_interval = pingInterval / 1000.0
+        else:
+            self._heartbeat_interval = float(pingInterval or 5)
+        self._heartbeat_task: asyncio.Task = None
 
     async def _connect(self, wss_url=None):
         """Connect to WebSockets server."""
@@ -131,6 +139,21 @@ class Socket(AsyncIOEventEmitter):
         # it will end when the socket closes
         self._receiver = asyncio.create_task(
             self._receive())
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+
+    async def _heartbeat_loop(self) -> None:
+        """Send PeerJS application-level heartbeats (server expects these)."""
+        while not self._disconnected and self._wsOpen():
+            await asyncio.sleep(self._heartbeat_interval)
+            if self._disconnected or not self._wsOpen():
+                return
+            try:
+                await self._websocket.send(json.dumps({"type": "HEARTBEAT"}))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("Heartbeat send failed: %s", exc)
+                return
 
     # Is the websocket currently open?
     def _wsOpen(self) -> bool:
@@ -160,7 +183,7 @@ class Socket(AsyncIOEventEmitter):
         # we can't yet send anything so we should queue
         # up these messages.
         if not self._id:
-            self._messagesQueue.push(data)
+            self._messagesQueue.append(data)
             return
         # if not data['type']:
         #     self.emit(SocketEventType.Error, "Invalid message")
@@ -182,6 +205,9 @@ class Socket(AsyncIOEventEmitter):
             self.emit(SocketEventType.Disconnected)
 
     async def _cleanup(self) -> None:
+        if self._heartbeat_task:
+            self._heartbeat_task.cancel()
+            self._heartbeat_task = None
         if self._receiver:
             self._receiver.cancel()
         if self._websocket:

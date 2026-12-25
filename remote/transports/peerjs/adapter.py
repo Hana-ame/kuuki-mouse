@@ -64,10 +64,11 @@ class PeerJsPadTransport:
         self._conn_channels: dict[Any, IngressChannel] = {}
         self._conn_seq = itertools.count(1)
         self.last_error: str | None = None
+        self._closing = False
+        self._reregister_task: asyncio.Task[Any] | None = None
 
     # ---------------- lifecycle ----------------
-    async def start(self) -> None:
-        """Register the fixed peer id on the PeerJS broker (outbound only)."""
+    def _build_peer(self) -> Any:
         from peerjs.enums import PeerEventType
 
         from remote.ice import build_peer_options, patch_aioice_addresses
@@ -81,14 +82,20 @@ class PeerJsPadTransport:
             ice_servers=getattr(self.config, "ice_servers", None),
         )
         if self._peer_factory is not None:
-            self._peer = self._peer_factory(self.peer_id, opts)
+            peer = self._peer_factory(self.peer_id, opts)
         else:
             from peerjs.peer import Peer
 
-            self._peer = Peer(self.peer_id, opts)
-        self._peer.on(PeerEventType.Connection, self._on_connection)
-        self._peer.on(PeerEventType.Open, self._on_open)
-        self._peer.on(PeerEventType.Error, self._on_error)
+            peer = Peer(self.peer_id, opts)
+        peer.on(PeerEventType.Connection, self._on_connection)
+        peer.on(PeerEventType.Open, self._on_open)
+        peer.on(PeerEventType.Error, self._on_error)
+        return peer
+
+    async def start(self) -> None:
+        """Register the fixed peer id on the PeerJS broker (outbound only)."""
+        self._closing = False
+        self._peer = self._build_peer()
         await self._peer.start()
         self._started = True
 
@@ -99,6 +106,51 @@ class PeerJsPadTransport:
     def _on_error(self, err: Any = None) -> None:
         self.last_error = f"{err.__class__.__name__}: {err}"
         log.warning("PeerJS 错误: %s", self.last_error)
+        if self._closing or self._peer_factory is not None:
+            return
+        msg = str(err).lower()
+        if "lost connection to server" in msg or "taken" in msg or "socket closed" in msg:
+            self._ready.clear()
+            self._schedule_reregister()
+
+    def _schedule_reregister(self) -> None:
+        if self._reregister_task is not None and not self._reregister_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._reregister_task = loop.create_task(self._reregister_loop())
+
+    async def _reregister_loop(self) -> None:
+        """Re-establish the PeerJS signaling socket if the public broker drops it.
+
+        Existing WebRTC DataChannels stay attached to the ingress; this only
+        restores the host's presence on the broker so new phone connections
+        can be signaled. Bounded backoff; room id is stable.
+        """
+        delay = 1.0
+        for _ in range(20):
+            if self._closing:
+                return
+            await asyncio.sleep(delay)
+            if self._closing:
+                return
+            old = self._peer
+            if old is not None:
+                try:
+                    await old.destroy()
+                except Exception:
+                    pass
+            try:
+                peer = self._build_peer()
+                self._peer = peer
+                await peer.start()
+                return
+            except Exception as exc:
+                self.last_error = f"{exc.__class__.__name__}: {exc}"
+                log.warning("PeerJS 重新注册失败: %s", self.last_error)
+                delay = min(8.0, delay * 1.8)
 
     async def wait_ready(self, timeout: float = 25.0) -> bool:
         try:
@@ -108,6 +160,14 @@ class PeerJsPadTransport:
             return False
 
     async def close(self) -> None:
+        self._closing = True
+        if self._reregister_task is not None and not self._reregister_task.done():
+            self._reregister_task.cancel()
+            try:
+                await self._reregister_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._reregister_task = None
         await self.ingress.close_source("peerjs")
         self._conn_channels.clear()
         if self._peer is not None:

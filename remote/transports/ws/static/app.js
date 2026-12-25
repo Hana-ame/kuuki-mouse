@@ -1,0 +1,903 @@
+// kuuki-mouse local phone pad — zero-dependency single-page client (Link v1 over WS)
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const DEG = Math.PI / 180;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // ---------------- UI helpers ----------------
+  const toastEl = $('toast');
+  let toastTimer = null;
+  function toast(text, isError = false) {
+    if (!toastEl) return;
+    toastEl.textContent = text;
+    toastEl.classList.toggle('error', !!isError);
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+  function setStatus(text) { $('statusText').textContent = text; }
+  function setDot(cls) { $('connDot').className = 'dot ' + cls; }
+  function showBanner(text) {
+    const el = $('authBanner');
+    if (!text) { el.classList.add('hidden'); return; }
+    el.textContent = text;
+    el.classList.remove('hidden');
+  }
+
+  // ---------------- protocol / transport ----------------
+  const state = {
+    token: '', authed: false, ws: null, seq: 0, pending: new Map(),
+    reconnectMs: 400, reconnectTimer: null, stoppedReconnect: false,
+    screen: { width: 1920, height: 1080 }, session: '', server: null,
+    dragLocked: false,
+  };
+
+  function parseToken() {
+    const raw = location.hash.replace(/^#/, '');
+    if (!raw) return '';
+    const params = new URLSearchParams(raw.includes('=') ? raw : 'token=' + raw);
+    return params.get('token') || '';
+  }
+
+  function wsSend(obj) {
+    if (!state.ws || state.ws.readyState !== 1) return false;
+    try { state.ws.send(JSON.stringify(obj)); return true; } catch { return false; }
+  }
+
+  function req(op, args = {}, opts = {}) {
+    return new Promise((resolve, reject) => {
+      if (!state.authed || !state.ws || state.ws.readyState !== 1) {
+        reject(new Error('未连接')); return;
+      }
+      const id = ++state.seq;
+      const frame = { v: 1, k: 'req', id, op, args };
+      if (opts.deadline_ms) frame.deadline_ms = opts.deadline_ms;
+      const timer = setTimeout(() => {
+        state.pending.delete(id);
+        reject(new Error(op + ' 超时'));
+      }, opts.timeout || Math.max(4000, (opts.deadline_ms || 0) + 1000));
+      state.pending.set(id, { resolve, reject, timer });
+      if (!wsSend(frame)) {
+        clearTimeout(timer); state.pending.delete(id); reject(new Error('未连接'));
+      }
+    });
+  }
+
+  function fire(op, args = {}) {
+    if (!state.authed || !state.ws || state.ws.readyState !== 1) return;
+    wsSend({ v: 1, k: 'req', id: ++state.seq, op, args });
+  }
+
+  function rejectPending(reason) {
+    for (const [, item] of state.pending) {
+      clearTimeout(item.timer);
+      item.reject(new Error(reason));
+    }
+    state.pending.clear();
+  }
+
+  function connect() {
+    if (state.stoppedReconnect) return;
+    clearTimeout(state.reconnectTimer);
+    if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return;
+    showBanner('');
+    setDot('warn'); setStatus('正在连接本机…');
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let ws;
+    try { ws = new WebSocket(`${proto}//${location.host}/ws`); } catch (e) { scheduleReconnect(); return; }
+    state.ws = ws;
+    state.authed = false;
+
+    ws.onopen = () => {
+      setStatus('已连上，正在认证…');
+      const id = ++state.seq;
+      const authFrame = {
+        v: 1, k: 'auth', id, protocol: 1, token: state.token,
+        client: { name: 'web-pad', version: '0.1.0' },
+        limits: { max_frame_bytes: 131072 },
+      };
+      const timer = setTimeout(() => {
+        if (state.pending.has(id)) {
+          state.pending.delete(id);
+          toast('认证超时', true);
+          try { ws.close(); } catch {}
+        }
+      }, 10000);
+      state.pending.set(id, {
+        timer,
+        resolve: (result) => {
+          state.authed = true;
+          state.session = (result && result.session) || '';
+          state.server = (result && result.server) || null;
+          state.reconnectMs = 400;
+          state.stoppedReconnect = false;
+          setDot('on');
+          setStatus(`已连接 · 会话 ${state.session}`);
+          refreshScreenInfo();
+        },
+        reject: (err) => {
+          const code = err && err.error && err.error.code;
+          setDot('off'); setStatus('认证失败');
+          if (code === 'unauthorized') {
+            state.stoppedReconnect = true;
+            showBanner('认证失败：token 不正确或已过期。请重新扫描本机终端/二维码里的最新配对地址。');
+          } else toast(err.message || '认证失败', true);
+        },
+      });
+      wsSend(authFrame);
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.v !== 1) return;
+      const kind = msg.k;
+      if (kind === 'res') {
+        const item = state.pending.get(msg.id);
+        if (!item) return; // fire-and-forget response
+        clearTimeout(item.timer);
+        state.pending.delete(msg.id);
+        if (msg.ok === true) item.resolve(msg.result);
+        else {
+          const err = msg.error || { code: 'unknown', message: '请求失败' };
+          const e = new Error(err.message || err.code || '请求失败');
+          e.error = err;
+          item.reject(e);
+        }
+      } else if (kind === 'ping') {
+        const pong = { v: 1, k: 'pong', ts: msg.ts };
+        if (Object.prototype.hasOwnProperty.call(msg, 'seq')) pong.seq = msg.seq;
+        wsSend(pong);
+      } else if (kind === 'pong') {
+        // server keepalive acknowledgement
+      } else if (kind === 'evt') {
+        // v1 phone pad has no server-push streams yet
+      } else if (kind === 'close') {
+        state.serverClose = { code: msg.code, reason: msg.reason };
+        if (msg.code === 1008) {
+          state.stoppedReconnect = true;
+          setDot('off'); setStatus('已断开（未授权）');
+          showBanner('服务器拒绝认证（token 无效或已过期）。请重新扫最新二维码。');
+        } else if (msg.code === 1002) {
+          state.stoppedReconnect = true;
+          setDot('off'); setStatus('协议错误');
+          showBanner(`协议错误：${msg.reason || 'invalid frame'}。请刷新页面重试。`);
+        }
+      }
+    };
+
+    ws.onclose = (ev) => {
+      state.authed = false;
+      rejectPending('连接断开');
+      resetDragUI();
+      if (state.serverClose && state.serverClose.code === 1008) {
+        state.stoppedReconnect = true;
+      }
+      if (state.stoppedReconnect) {
+        setDot('off');
+        if (!state.serverClose || state.serverClose.code !== 1008) setStatus('已断开');
+        return;
+      }
+      setDot('warn');
+      setStatus('连接断开，重连中…');
+      scheduleReconnect();
+    };
+    ws.onerror = () => {};
+  }
+
+  function scheduleReconnect() {
+    if (state.stoppedReconnect) return;
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = setTimeout(connect, state.reconnectMs);
+    state.reconnectMs = Math.min(5000, Math.round(state.reconnectMs * 1.6));
+  }
+
+  async function refreshScreenInfo() {
+    try {
+      const info = await req('system.info', {}, { timeout: 3000 });
+      if (info && info.screen && info.screen.width > 0) {
+        state.screen = { width: info.screen.width, height: info.screen.height };
+        $('padStat').textContent = `屏幕 ${info.screen.width}×${info.screen.height}`;
+      }
+    } catch { /* status line already shows connection */ }
+  }
+
+  // ---------------- touch mouse pad ----------------
+  const pad = $('touchpad');
+  const pointers = new Map();
+  let padRect = null;
+  let gesture = null;
+  let pendingMoveX = 0, pendingMoveY = 0, moveScheduled = false;
+  let padSens = 1.3;
+
+  function readPadRect() { padRect = pad.getBoundingClientRect(); }
+  window.addEventListener('resize', () => { readPadRect(); }, { passive: true });
+  window.addEventListener('orientationchange', () => setTimeout(readPadRect, 350));
+
+  function flushMove() {
+    moveScheduled = false;
+    const ix = Math.trunc(pendingMoveX), iy = Math.trunc(pendingMoveY);
+    pendingMoveX -= ix; pendingMoveY -= iy;
+    if (ix || iy) fire('mouse.move_rel', { dx: ix, dy: iy });
+  }
+  function queueMove(dx, dy) {
+    pendingMoveX += dx; pendingMoveY += dy;
+    if (!moveScheduled) { moveScheduled = true; requestAnimationFrame(flushMove); }
+  }
+
+  function onPadDown(e) {
+    e.preventDefault();
+    if (!padRect) readPadRect();
+    try { pad.setPointerCapture(e.pointerId); } catch {}
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY });
+    if (pointers.size === 1) {
+      gesture = {
+        startX: e.clientX, startY: e.clientY, t0: performance.now(),
+        moved: false, maxPointers: 1, scrollAccX: 0, scrollAccY: 0, pairAvg: null,
+      };
+      pad.classList.add('active');
+    } else {
+      if (gesture) {
+        gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
+        gesture.pairAvg = null;
+      }
+    }
+  }
+
+  function onPadMove(e) {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    e.preventDefault();
+    if (!padRect) readPadRect();
+    const nowX = e.clientX, nowY = e.clientY;
+    if (pointers.size === 1) {
+      const dx = nowX - p.lastX, dy = nowY - p.lastY;
+      p.x = p.lastX = nowX; p.y = p.lastY = nowY;
+      if (gesture) {
+        const dist = Math.hypot(nowX - gesture.startX, nowY - gesture.startY);
+        if (dist > 8) gesture.moved = true;
+      }
+      if (dx || dy) {
+        const w = padRect.width || 320, h = padRect.height || 320;
+        const scaleX = (state.screen.width / w) * padSens;
+        const scaleY = (state.screen.height / h) * padSens;
+        queueMove(dx * scaleX, dy * scaleY);
+      }
+    } else if (pointers.size >= 2) {
+      p.x = nowX; p.y = nowY; p.lastX = nowX; p.lastY = nowY;
+      if (!gesture) return;
+      let sumX = 0, sumY = 0, n = 0;
+      for (const q of pointers.values()) { sumX += q.x; sumY += q.y; n += 1; }
+      const avg = { x: sumX / n, y: sumY / n };
+      if (gesture.pairAvg) {
+        const ddx = avg.x - gesture.pairAvg.x, ddy = avg.y - gesture.pairAvg.y;
+        if (Math.abs(ddx) + Math.abs(ddy) > 0.4) gesture.moved = true;
+        gesture.scrollAccX += ddx; gesture.scrollAccY += ddy;
+        const step = 12;
+        const sx = Math.trunc(gesture.scrollAccX / step);
+        const sy = Math.trunc(gesture.scrollAccY / step);
+        if (sx || sy) {
+          gesture.scrollAccX -= sx * step; gesture.scrollAccY -= sy * step;
+          fire('mouse.scroll', { dx: sx, dy: sy });
+        }
+      }
+      gesture.pairAvg = avg;
+    }
+  }
+
+  function onPadUp(e) {
+    if (!pointers.has(e.pointerId)) return;
+    e.preventDefault();
+    pointers.delete(e.pointerId);
+    try { pad.releasePointerCapture(e.pointerId); } catch {}
+    if (pointers.size === 1) {
+      // One of two fingers lifted: reset remaining pointer anchor; a tap can
+      // still complete only if nothing moved, otherwise gesture.moved is set.
+      const rem = pointers.values().next().value;
+      rem.lastX = rem.x; rem.lastY = rem.y;
+      if (gesture) gesture.pairAvg = null;
+    }
+    if (pointers.size === 0) {
+      pad.classList.remove('active');
+      if (gesture && !gesture.moved && (performance.now() - gesture.t0) < 260) {
+        const button = gesture.maxPointers >= 2 ? 'right' : 'left';
+        req('mouse.click', { button }).catch((err) => toast(err.message, true));
+      }
+      gesture = null;
+    }
+  }
+
+  pad.addEventListener('pointerdown', onPadDown);
+  pad.addEventListener('pointermove', onPadMove);
+  pad.addEventListener('pointerup', onPadUp);
+  pad.addEventListener('pointercancel', onPadUp);
+  pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  $('padSensitivity').addEventListener('input', (e) => {
+    padSens = Number(e.target.value) / 100;
+    $('padSensVal').textContent = padSens.toFixed(1) + '×';
+  });
+
+  function resetDragUI() {
+    if (!state.dragLocked) return;
+    state.dragLocked = false;
+    pad.classList.remove('dragging');
+    const btn = $('btn-drag');
+    btn.classList.remove('drag-on');
+    btn.textContent = '拖动锁定：关';
+  }
+
+  async function toggleDrag() {
+    const btn = $('btn-drag');
+    if (!state.dragLocked) {
+      try {
+        await req('mouse.down', { button: 'left' });
+        state.dragLocked = true;
+        pad.classList.add('dragging');
+        btn.classList.add('drag-on');
+        btn.textContent = '拖动锁定：开';
+        toast('拖动已锁定（左键按住）');
+      } catch (err) { toast(err.message, true); }
+    } else {
+      try { await req('mouse.up', { button: 'left' }); } catch {}
+      resetDragUI();
+      toast('拖动已解锁');
+    }
+  }
+
+  function clickButton(button) {
+    req('mouse.click', { button }).catch((err) => toast(err.message, true));
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+  }
+  $('btn-left').addEventListener('click', () => clickButton('left'));
+  $('btn-middle').addEventListener('click', () => clickButton('middle'));
+  $('btn-right').addEventListener('click', () => clickButton('right'));
+  $('btn-drag').addEventListener('click', toggleDrag);
+
+  function bindRepeat(button, fn, initialDelay = 0) {
+    let timer = null, holdTimer = null;
+    const stop = () => { clearInterval(timer); clearTimeout(holdTimer); timer = holdTimer = null; };
+    button.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      button.classList.add('pressed');
+      const start = () => { timer = setInterval(fn, 85); };
+      fn();
+      if (initialDelay > 0) holdTimer = setTimeout(start, initialDelay);
+      else start();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+      button.addEventListener(ev, () => { stop(); button.classList.remove('pressed'); });
+    });
+    button.addEventListener('click', (e) => e.preventDefault());
+  }
+  bindRepeat($('btn-wheel-up'), () => { req('mouse.scroll', { dy: 1 }).catch(() => {}); }, 320);
+  bindRepeat($('btn-wheel-down'), () => { req('mouse.scroll', { dy: -1 }).catch(() => {}); }, 320);
+
+  // ---------------- Google Pinyin style keyboard ----------------
+  const modStrip = $('modStrip');
+  const keyboardEl = $('keyboard');
+  let symLayer = false;
+  let shiftOn = false;
+  const stickyMods = new Set(); // ctrl / alt / cmd
+
+  const MOD_KEYS = [
+    { token: 'ctrl', label: 'Ctrl', mod: 'ctrl' },
+    { token: 'alt', label: 'Alt', mod: 'alt' },
+    { token: 'cmd', label: 'Win', mod: 'cmd' },
+    { token: 'tab', label: 'Tab', key: 'tab' },
+    { token: 'backspace', label: '⌫', key: 'backspace' },
+    { token: 'enter', label: 'Enter', key: 'enter' },
+    { token: 'esc', label: 'Esc', key: 'esc' },
+    { token: 'delete', label: 'Del', key: 'delete' },
+    { token: 'home', label: 'Home', key: 'home' },
+    { token: 'end', label: 'End', key: 'end' },
+    { token: 'page_up', label: 'PgUp', key: 'page_up' },
+    { token: 'page_down', label: 'PgDn', key: 'page_down' },
+    { token: 'left', label: '←', key: 'left' },
+    { token: 'up', label: '↑', key: 'up' },
+    { token: 'down', label: '↓', key: 'down' },
+    { token: 'right', label: '→', key: 'right' },
+  ];
+
+  const LAYOUT_MAIN = [
+    ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+    ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+    ['@shift', 'z', 'x', 'c', 'v', 'b', 'n', 'm', '@bksp'],
+    ['@sym', '，', '@space', '。', '@enter'],
+  ];
+  const LAYOUT_SYM = [
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+    ['-', '/', ':', ';', '(', ')', '¥', '&', '@', '"'],
+    ['.', ',', '?', '!', "'", '#', '%', '+', '=', '@bksp'],
+    ['@sym', '，', '@space', '。', '@enter'],
+  ];
+
+  function renderModStrip() {
+    modStrip.textContent = '';
+    for (const item of MOD_KEYS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = item.label;
+      if (item.mod) {
+        b.classList.toggle('on', stickyMods.has(item.mod));
+        b.addEventListener('click', () => {
+          if (stickyMods.has(item.mod)) stickyMods.delete(item.mod);
+          else stickyMods.add(item.mod);
+          renderModStrip();
+        });
+      } else {
+        b.addEventListener('click', () => sendKeyToken(item.key));
+      }
+      modStrip.appendChild(b);
+    }
+  }
+
+  function clearStickyMods() {
+    if (!stickyMods.size) return;
+    stickyMods.clear();
+    renderModStrip();
+  }
+
+  async function pasteChar(ch) {
+    try { await req('keyboard.paste', { text: ch }, { timeout: 5000 }); }
+    catch (err) { toast(err.message, true); }
+  }
+
+  function sendKeyToken(key) {
+    if (stickyMods.size) {
+      const keys = [...stickyMods, key];
+      stickyMods.clear(); renderModStrip();
+      req('keyboard.chord', { keys, hold_ms: 35 }).catch((err) => toast(err.message, true));
+      return;
+    }
+    req('keyboard.key', { key }).catch((err) => toast(err.message, true));
+  }
+
+  function tapChar(ch) {
+    if (ch.length === 1 && ch.codePointAt(0) > 127) { pasteChar(ch); return; }
+    if (stickyMods.size) {
+      const keys = [...stickyMods, ch];
+      stickyMods.clear(); renderModStrip();
+      req('keyboard.chord', { keys, hold_ms: 35 }).catch((err) => toast(err.message, true));
+      return;
+    }
+    if (shiftOn && /^[a-z]$/.test(ch)) {
+      shiftOn = false;
+      renderKeyboard();
+      req('keyboard.chord', { keys: ['shift', ch], hold_ms: 25 }).catch((err) => toast(err.message, true));
+      return;
+    }
+    if (shiftOn && /^[0-9]$/.test(ch) === false && ch.length === 1 && /[a-z]/i.test(ch)) shiftOn = false;
+    sendKeyToken(ch);
+    if (shiftOn) { shiftOn = false; renderKeyboard(); }
+  }
+
+  function onKeyToken(token) {
+    if (token === '@shift') { shiftOn = !shiftOn; renderKeyboard(); return; }
+    if (token === '@sym') { symLayer = !symLayer; renderKeyboard(); return; }
+    if (token === '@bksp') { sendKeyToken('backspace'); return; }
+    if (token === '@enter') { sendKeyToken('enter'); return; }
+    if (token === '@space') { sendKeyToken('space'); return; }
+    tapChar(token);
+  }
+
+  function keyLabel(token, isShift) {
+    if (token === '@shift') return '⇧';
+    if (token === '@bksp') return '⌫';
+    if (token === '@sym') return symLayer ? 'ABC' : '?123';
+    if (token === '@space') return '空格';
+    if (token === '@enter') return '回车';
+    if (isShift && /^[a-z]$/.test(token)) return token.toUpperCase();
+    return token;
+  }
+
+  function keyClass(token) {
+    if (token.startsWith('@') && token !== '@shift' && token !== '@enter') return 'key fn';
+    if (token === '@enter' || token === '@shift') return 'key wide';
+    if (token === '@space') return 'key space';
+    if (token === '，' || token === '。') return 'key comma';
+    return 'key';
+  }
+
+  function renderKeyboard() {
+    keyboardEl.textContent = '';
+    const rows = symLayer ? LAYOUT_SYM : LAYOUT_MAIN;
+    rows.forEach((row, idx) => {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'kbd-row';
+      if (!symLayer && idx === 1) {
+        const spacer = document.createElement('div');
+        spacer.className = 'kbd-spacer';
+        rowEl.appendChild(spacer);
+      }
+      row.forEach((token) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = keyClass(token);
+        b.textContent = keyLabel(token, shiftOn);
+        if (token === '@shift' && shiftOn) b.classList.add('shift-on');
+        b.addEventListener('click', () => onKeyToken(token));
+        rowEl.appendChild(b);
+      });
+      keyboardEl.appendChild(rowEl);
+    });
+  }
+
+  // ---------------- text tab ----------------
+  const textInput = $('textInput');
+  const textStatus = $('textStatus');
+  function setTextStatus(s) { textStatus.textContent = s; }
+
+  $('btn-send-text').addEventListener('click', async () => {
+    const text = textInput.value;
+    if (!text) { toast('文本框是空的'); return; }
+    const btn = $('btn-send-text');
+    btn.disabled = true;
+    setTextStatus('正在发送…');
+    try {
+      const res = await req('keyboard.paste', { text }, { timeout: 12000, deadline_ms: 10000 });
+      setTextStatus(`已粘贴 ${res.pasted} 个字符到电脑`);
+      textInput.value = '';
+      toast('已发送到电脑');
+    } catch (err) {
+      setTextStatus('发送失败：' + err.message);
+      toast(err.message, true);
+    } finally { btn.disabled = false; }
+  });
+
+  $('btn-set-clipboard').addEventListener('click', async () => {
+    const text = textInput.value;
+    if (!text) { toast('文本框是空的'); return; }
+    try {
+      const res = await req('clipboard.set_text', { text });
+      setTextStatus(`已设为电脑剪贴板（${res.chars} 字符）`);
+    } catch (err) { setTextStatus('失败：' + err.message); toast(err.message, true); }
+  });
+
+  $('btn-read-clipboard').addEventListener('click', async () => {
+    try {
+      const res = await req('clipboard.get_text');
+      textInput.value = res.text || '';
+      setTextStatus(`已读取电脑剪贴板（${res.chars} 字符）`);
+    } catch (err) { setTextStatus('失败：' + err.message); toast(err.message, true); }
+  });
+
+  $('btn-clear-text').addEventListener('click', () => {
+    textInput.value = '';
+    setTextStatus('');
+    textInput.focus();
+  });
+
+  // ---------------- optional air mouse: Mahony attitude (ported from attitude.py/app.py) ----------------
+  const vec3 = (x, y, z) => ({ x, y, z });
+  function norm3(v) {
+    const l = Math.hypot(v.x, v.y, v.z) || 1;
+    return { x: v.x / l, y: v.y / l, z: v.z / l };
+  }
+  function qMul(a, b) {
+    return {
+      w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+      x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    };
+  }
+  function qConj(q) { return { x: -q.x, y: -q.y, z: -q.z, w: q.w }; }
+  function qNorm(q) {
+    const l = Math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w) || 1;
+    return { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l };
+  }
+  function qRotate(q, v) {
+    const r = qMul(qMul(q, { x: v.x, y: v.y, z: v.z, w: 0 }), qConj(q));
+    return { x: r.x, y: r.y, z: r.z };
+  }
+  function matFromQuat(q) {
+    const x = q.x, y = q.y, z = q.z, w = q.w;
+    const x2 = x + x, y2 = y + y, z2 = z + z;
+    const xx = x * x2, xy = x * y2, xz = x * z2;
+    const yy = y * y2, yz = y * z2, zz = z * z2;
+    const wx = w * x2, wy = w * y2, wz = w * z2;
+    return [
+      1 - (yy + zz), xy - wz, xz + wy,
+      xy + wz, 1 - (xx + zz), yz - wx,
+      xz - wy, yz + wx, 1 - (xx + yy),
+    ];
+  }
+  function quatFromMat(m) {
+    const t = m[0] + m[4] + m[8];
+    let q;
+    if (t > 0) {
+      const s = Math.sqrt(t + 1) * 2;
+      q = { w: 0.25 * s, x: (m[7] - m[5]) / s, y: (m[2] - m[6]) / s, z: (m[3] - m[1]) / s };
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+      const s = Math.sqrt(1 + m[0] - m[4] - m[8]) * 2;
+      q = { w: (m[7] - m[5]) / s, x: 0.25 * s, y: (m[1] + m[3]) / s, z: (m[2] + m[6]) / s };
+    } else if (m[4] > m[8]) {
+      const s = Math.sqrt(1 + m[4] - m[0] - m[8]) * 2;
+      q = { w: (m[2] - m[6]) / s, x: (m[1] + m[3]) / s, y: 0.25 * s, z: (m[5] + m[7]) / s };
+    } else {
+      const s = Math.sqrt(1 + m[8] - m[0] - m[4]) * 2;
+      q = { w: (m[3] - m[1]) / s, x: (m[2] + m[6]) / s, y: (m[5] + m[7]) / s, z: 0.25 * s };
+    }
+    return qNorm(q);
+  }
+  function w3cMatrix(alphaDeg, betaDeg, gammaDeg) {
+    const ca = Math.cos(alphaDeg * DEG), sa = Math.sin(alphaDeg * DEG);
+    const cb = Math.cos(betaDeg * DEG), sb = Math.sin(betaDeg * DEG);
+    const cg = Math.cos(gammaDeg * DEG), sg = Math.sin(gammaDeg * DEG);
+    return [
+      ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg,
+      sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg,
+      -cb * sg, sb, cb * cg,
+    ];
+  }
+  function quatFromDeviceEuler(a, b, g) { return quatFromMat(w3cMatrix(a, b, g)); }
+  function eulerFromQuat(q) {
+    const m = matFromQuat(q);
+    const beta = Math.asin(clamp(m[7], -1, 1)) / DEG;
+    let alpha = Math.atan2(-m[1], m[4]) / DEG; alpha = ((alpha % 360) + 360) % 360;
+    let gamma = Math.atan2(-m[6], m[8]) / DEG; gamma = ((gamma % 360) + 540) % 360 - 180;
+    return { alpha, beta, gamma };
+  }
+  function shortestArc(f, t) {
+    f = norm3(f); t = norm3(t);
+    const d = f.x * t.x + f.y * t.y + f.z * t.z;
+    if (d > 1 - 1e-10) return { x: 0, y: 0, z: 0, w: 1 };
+    if (d < -1 + 1e-10) {
+      const ax = Math.abs(f.x) < 0.9 ? { x: 1, y: 0, z: 0 } : { x: 0, y: 1, z: 0 };
+      const c = norm3({ x: f.y * ax.z - f.z * ax.y, y: f.z * ax.x - f.x * ax.z, z: f.x * ax.y - f.y * ax.x });
+      return { x: c.x, y: c.y, z: c.z, w: 0 };
+    }
+    const s = Math.sqrt((1 + d) * 2);
+    const v = {
+      x: (f.y * t.z - f.z * t.y) / s,
+      y: (f.z * t.x - f.x * t.z) / s,
+      z: (f.x * t.y - f.y * t.x) / s,
+    };
+    return qNorm({ x: v.x, y: v.y, z: v.z, w: s / 2 });
+  }
+  function quatFromAccel(accel) {
+    const n = Math.hypot(accel.x, accel.y, accel.z);
+    if (n < 0.1) return { x: 0, y: 0, z: 0, w: 1 };
+    const u = { x: -accel.x / n, y: -accel.y / n, z: -accel.z / n };
+    const e = eulerFromQuat(shortestArc(u, { x: 0, y: 0, z: 1 }));
+    return quatFromDeviceEuler(0, e.beta, e.gamma);
+  }
+  class Mahony {
+    constructor(kp = 0.5, ki = 0.1) {
+      this.kp = kp; this.ki = ki;
+      this.q = { x: 0, y: 0, z: 0, w: 1 };
+      this.eInt = { x: 0, y: 0, z: 0 };
+    }
+    setOrientation(q) { this.q = qNorm(q); this.eInt = { x: 0, y: 0, z: 0 }; }
+    update(dt, gyro, accel) {
+      let ax = accel.x, ay = accel.y, az = accel.z;
+      const an = Math.hypot(ax, ay, az);
+      if (an > 0.1) { ax /= an; ay /= an; az /= an; } else { ax = ay = az = 0; }
+      const x = this.q.x, y = this.q.y, z = this.q.z, w = this.q.w;
+      const vx = 2 * (x * z - w * y);
+      const vy = 2 * (w * x + y * z);
+      const vz = w * w - x * x - y * y + z * z;
+      const ex = ay * vz - az * vy;
+      const ey = az * vx - ax * vz;
+      const ez = ax * vy - ay * vx;
+      this.eInt.x += ex * this.ki * dt;
+      this.eInt.y += ey * this.ki * dt;
+      this.eInt.z += ez * this.ki * dt;
+      const gx = gyro.x + this.kp * ex + this.eInt.x;
+      const gy = gyro.y + this.kp * ey + this.eInt.y;
+      const gz = gyro.z + this.kp * ez + this.eInt.z;
+      const dq = {
+        x: 0.5 * dt * (w * gx + y * gz - z * gy),
+        y: 0.5 * dt * (w * gy - x * gz + z * gx),
+        z: 0.5 * dt * (w * gz + x * gy - y * gx),
+        w: 0.5 * dt * (-x * gx - y * gy - z * gz),
+      };
+      this.q = qNorm({ x: x + dq.x, y: y + dq.y, z: z + dq.z, w: w + dq.w });
+    }
+  }
+
+  const AIR = {
+    enabled: false, mah: new Mahony(0.5, 0.1), inited: false,
+    lastTs: 0, gyroLive: false, stillSince: null,
+    lastAz: null, lastEl: null, refAz: null, refEl: null,
+    pos: { x: 0, y: 0 }, lastSend: 0, sens: 1.0,
+    lastReadout: 0, motionHandler: null,
+  };
+  const AIR_JUMP_GUARD = 90, AIR_DEADZONE = 0.05, AIR_STILL_GYRO = 0.05, AIR_STILL_TIME = 0.10, AIR_GYRO_LIVE = 0.02;
+
+  function airAngles() {
+    const v = norm3(qRotate(AIR.mah.q, { x: 0, y: 1, z: 0 }));
+    const el = Math.asin(clamp(v.z, -1, 1)) / DEG;
+    const az = Math.atan2(v.x, v.y) / DEG;
+    return [az, el];
+  }
+  function wrapDeg(a) { return ((a % 360) + 540) % 360 - 180; }
+  function renderAirReadout(accel, az, el, gyro) {
+    const now = performance.now();
+    if (now - AIR.lastReadout < 90) return;
+    AIR.lastReadout = now;
+    $('airReadout').textContent =
+      `accel: (${accel.x.toFixed(2)}, ${accel.y.toFixed(2)}, ${accel.z.toFixed(2)}) m/s²\n` +
+      `az: ${az.toFixed(1)}°  el: ${el.toFixed(1)}°  gyro: (${gyro.x.toFixed(2)}, ${gyro.y.toFixed(2)}, ${gyro.z.toFixed(2)}) rad/s`;
+  }
+  function onDeviceMotion(e) {
+    if (!AIR.enabled) return;
+    const g = e.accelerationIncludingGravity;
+    if (!g || (g.x == null && g.y == null && g.z == null)) return;
+    const accel = { x: g.x || 0, y: g.y || 0, z: g.z || 0 };
+    const r = e.rotationRate || {};
+    const gyro = { x: (r.alpha || 0) * DEG, y: (r.beta || 0) * DEG, z: (r.gamma || 0) * DEG };
+    const now = performance.now() / 1000;
+    let dt = AIR.lastTs ? now - AIR.lastTs : 1 / 60;
+    dt = clamp(dt, 1e-4, 0.1);
+    AIR.lastTs = now;
+    const mag = Math.hypot(gyro.x, gyro.y, gyro.z);
+    if (mag > AIR_GYRO_LIVE) AIR.gyroLive = true;
+
+    if (!AIR.inited) {
+      AIR.mah.setOrientation(quatFromAccel(accel));
+      AIR.inited = true;
+      const [az, el] = airAngles();
+      AIR.lastAz = az; AIR.lastEl = el;
+      if (AIR.refAz == null) { AIR.refAz = az; AIR.refEl = el; }
+      renderAirReadout(accel, az, el, gyro);
+      return;
+    }
+    AIR.mah.update(dt, gyro, accel);
+    const [az, el] = airAngles();
+    AIR.lastAz = az; AIR.lastEl = el;
+    renderAirReadout(accel, az, el, gyro);
+
+    // Still-freeze: hand steady -> no cursor drift, re-anchor baseline.
+    if (AIR.gyroLive && mag < AIR_STILL_GYRO) {
+      if (AIR.stillSince == null) AIR.stillSince = now;
+      if (now - AIR.stillSince >= AIR_STILL_TIME) {
+        AIR.refAz = az; AIR.refEl = el;
+        return;
+      }
+    } else {
+      AIR.stillSince = null;
+    }
+
+    if (AIR.refAz == null) { AIR.refAz = az; AIR.refEl = el; return; }
+    let dAz = wrapDeg(az - AIR.refAz);
+    let dEl = el - AIR.refEl;
+    if (Math.abs(dAz) > AIR_JUMP_GUARD || Math.abs(dEl) > AIR_JUMP_GUARD) {
+      AIR.refAz = az; AIR.refEl = el; return;
+    }
+    if (Math.abs(dAz) < AIR_DEADZONE) dAz = 0;
+    if (Math.abs(dEl) < AIR_DEADZONE) dEl = 0;
+
+    const w = state.screen.width || 1920, h = state.screen.height || 1080;
+    const cx = w / 2, cy = h / 2;
+    const gainX = (w / 90.0) * AIR.sens;
+    const gainY = (h / 60.0) * AIR.sens;
+    const tx = clamp(cx + dAz * gainX, 0, w - 1);
+    const ty = clamp(cy - dEl * gainY, 0, h - 1);
+
+    if (now - AIR.lastSend >= 0.025) {
+      const dx = Math.round(tx - AIR.pos.x), dy = Math.round(ty - AIR.pos.y);
+      if (dx || dy) {
+        fire('mouse.move_rel', { dx, dy });
+        AIR.pos.x += dx; AIR.pos.y += dy;
+      }
+      AIR.lastSend = now;
+    }
+  }
+
+  async function requestMotionPermission() {
+    if (!window.DeviceMotionEvent) return { ok: false, why: '此浏览器不支持 DeviceMotion 传感器' };
+    if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
+      try {
+        const r = await window.DeviceMotionEvent.requestPermission();
+        if (r !== 'granted') return { ok: false, why: '运动传感器权限被拒绝' };
+      } catch (err) {
+        return { ok: false, why: '运动传感器权限请求失败: ' + (err && err.message || err) };
+      }
+    }
+    return { ok: true };
+  }
+
+  async function startAir() {
+    const perm = await requestMotionPermission();
+    if (!perm.ok) {
+      $('airToggle').checked = false;
+      $('airStatus').textContent = perm.why;
+      toast(perm.why, true);
+      return;
+    }
+    try {
+      const p = await req('mouse.position', {}, { timeout: 1500 });
+      AIR.pos.x = p.x; AIR.pos.y = p.y;
+    } catch { AIR.pos.x = state.screen.width / 2; AIR.pos.y = state.screen.height / 2; }
+    AIR.enabled = true;
+    AIR.inited = false;
+    AIR.lastTs = 0;
+    AIR.gyroLive = false;
+    AIR.stillSince = null;
+    AIR.lastAz = null; AIR.lastEl = null; AIR.refAz = null; AIR.refEl = null;
+    AIR.lastSend = 0;
+    AIR.mah = new Mahony(0.5, 0.1);
+    AIR.motionHandler = (e) => onDeviceMotion(e);
+    window.addEventListener('devicemotion', AIR.motionHandler, true);
+    $('btn-air-calibrate').disabled = false;
+    $('airStatus').textContent = '已开启，等待传感器数据…';
+    if (!window.isSecureContext) {
+      $('airStatus').textContent = '已开启，等待传感器数据…（非 HTTPS：部分浏览器可能禁传感器）';
+    }
+  }
+
+  function stopAir() {
+    AIR.enabled = false;
+    if (AIR.motionHandler) {
+      window.removeEventListener('devicemotion', AIR.motionHandler, true);
+      AIR.motionHandler = null;
+    }
+    AIR.inited = false;
+    $('btn-air-calibrate').disabled = true;
+    $('airStatus').textContent = '未开启';
+    $('airReadout').textContent = 'accel: -\norient: -';
+  }
+
+  $('airToggle').addEventListener('change', async (e) => {
+    if (e.target.checked) await startAir();
+    else stopAir();
+  });
+
+  $('btn-air-calibrate').addEventListener('click', async () => {
+    if (!AIR.enabled) return;
+    if (AIR.lastAz == null) { toast('还没有收到传感器数据，稍等一下再校准'); return; }
+    AIR.refAz = AIR.lastAz; AIR.refEl = AIR.lastEl;
+    try {
+      const p = await req('mouse.position', {}, { timeout: 1500 });
+      AIR.pos.x = p.x; AIR.pos.y = p.y;
+    } catch {}
+    const cx = (state.screen.width || 1920) / 2, cy = (state.screen.height || 1080) / 2;
+    const dx = Math.round(cx - AIR.pos.x), dy = Math.round(cy - AIR.pos.y);
+    if (dx || dy) {
+      fire('mouse.move_rel', { dx, dy });
+      AIR.pos.x += dx; AIR.pos.y += dy;
+    }
+    $('airStatus').textContent = '已校准，基准已重设为当前指向';
+    toast('空气鼠标已校准');
+  });
+
+  $('airSensitivity').addEventListener('input', (e) => {
+    AIR.sens = Number(e.target.value) / 100;
+    $('airSensitivityVal').textContent = AIR.sens.toFixed(1) + '×';
+  });
+
+  // ---------------- tabs / boot ----------------
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const name = tab.dataset.tab;
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+      document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+      if (name !== 'text') {
+        try { textInput.blur(); } catch {}
+      }
+    });
+  });
+
+  renderModStrip();
+  renderKeyboard();
+
+  state.token = parseToken();
+  readPadRect();
+  if (!state.token) {
+    // Could be --no-auth server; still try, unauthorized will show the banner.
+    setStatus('正在连接本机…');
+  }
+  connect();
+
+  // Debug surface for CDP/browser verification (harmless in production).
+  window.__kuukiPad = {
+    state, req, fire, connect, parseToken,
+    clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
+    air: AIR,
+  };
+})();

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>kuuki mouse pad</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">K</span>
+      <div>
+        <b>kuuki pad</b>
+        <small id="statusText">正在连接本机…</small>
+      </div>
+    </div>
+    <div class="top-actions"><span id="connDot" class="dot off"></span></div>
+  </header>
+
+  <div id="authBanner" class="banner hidden"></div>
+
+  <main id="views">
+    <section id="view-mouse" class="view active">
+      <div class="pad-tools">
+        <label>灵敏度 <input id="padSensitivity" type="range" min="50" max="300" value="130" step="5"><span id="padSensVal">1.3×</span></label>
+        <span id="padStat" class="pad-stat">触摸板</span>
+      </div>
+      <div id="touchpad" class="touchpad" aria-label="鼠标触摸板">
+        <div class="touchpad-hint">
+          <b>单指滑动移动鼠标</b><br>
+          轻点 = 左键 · 双指滑动 = 滚轮<br>
+          拖动锁定 = 按住左键移动
+        </div>
+        <div class="drag-overlay">拖动锁定中 · 再次点击解锁</div>
+      </div>
+      <div class="pad-buttons">
+        <div class="mouse-row">
+          <button id="btn-left" class="btn-mouse primary-l">左键</button>
+          <button id="btn-middle" class="btn-mouse">中键</button>
+          <button id="btn-right" class="btn-mouse">右键</button>
+        </div>
+        <div class="mouse-row four">
+          <button id="btn-drag" class="btn-mouse small">拖动锁定：关</button>
+          <button id="btn-wheel-up" class="btn-mouse small">滚轮 ↑</button>
+          <button id="btn-wheel-down" class="btn-mouse small">滚轮 ↓</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-keys" class="view">
+      <div id="modStrip" class="mod-strip"></div>
+      <div id="keyboard" class="kbd"></div>
+      <div class="keyboard-hint">Google 拼音式布局 · 单键直发电脑<br>点 Ctrl / Alt / Win 再点键 = 组合键（如 Ctrl+C）</div>
+    </section>
+
+    <section id="view-text" class="view">
+      <div class="text-head">用手机系统/Google 拼音输入法打完，点“发送到电脑”，整段经剪贴板粘贴（中文、emoji 正确）。</div>
+      <textarea id="textInput" placeholder="在这里用手机输入法打字…" rows="5" autocomplete="off" autocorrect="on" spellcheck="false"></textarea>
+      <div class="text-actions">
+        <button id="btn-send-text" class="primary">发送到电脑（粘贴）</button>
+        <button id="btn-set-clipboard">设为电脑剪贴板</button>
+        <button id="btn-read-clipboard">读取电脑剪贴板</button>
+        <button id="btn-clear-text">清空</button>
+      </div>
+      <div id="textStatus" class="hint"></div>
+    </section>
+
+    <section id="view-air" class="view">
+      <div class="air-head">
+        <h3>空气鼠标 <span class="badge">可选</span></h3>
+        <p>默认关闭。开启后请求运动传感器权限，用陀螺仪 + 重力融合的姿态控制鼠标（和旧版空气鼠标同一套 Mahony 姿态算法）；不开启不影响触摸板。无 HTTPS 的局域网页面在部分手机浏览器上可能拿不到传感器权限。</p>
+      </div>
+      <label class="switch-row">
+        <span>启用空气鼠标</span>
+        <input type="checkbox" id="airToggle">
+        <span class="slider"></span>
+      </label>
+      <div class="air-actions">
+        <button id="btn-air-calibrate" disabled>校准姿态</button>
+        <span id="airStatus" class="hint">未开启</span>
+      </div>
+      <label class="slider-row">灵敏度 <input id="airSensitivity" type="range" min="100" max="300" value="100" step="5"><span id="airSensitivityVal">1.0×</span></label>
+      <div id="airReadout" class="air-readout">accel: -<br>orient: -</div>
+    </section>
+  </main>
+
+  <nav id="tabs" class="tabbar">
+    <button class="tab active" data-tab="mouse">鼠标</button>
+    <button class="tab" data-tab="keys">键盘</button>
+    <button class="tab" data-tab="text">文本</button>
+    <button class="tab" data-tab="air">空气鼠标</button>
+  </nav>
+  <div id="toast" class="toast"></div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

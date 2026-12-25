@@ -33,3 +33,4 @@ loguru
 # PyYAML: peerjs/ext/http_proxy.py 顶层 import yaml。
 aiohttp>=3.9
 PyYAML>=6.0
+websockets>=13

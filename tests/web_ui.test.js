@@ -40,6 +40,7 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
+check('键盘页内容贴屏幕下方', css.includes('#view-keys > .mod-strip { margin-top: auto; }'), true);
 
 // ---------------- 最小 DOM 桩 ----------------
 const els = {};

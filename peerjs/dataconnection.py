@@ -113,14 +113,35 @@ class DataConnection(BaseConnection):
 
         Called by the Negotiator when the DataChannel is ready.
         """
-        self._dc = dc
-        await self._configureDataChannel()
+        self.bind_data_channel(dc)
 
-    async def _configureDataChannel(self) -> None:
+    def bind_data_channel(self, dc: RTCDataChannel) -> None:
+        """Bind an RTCDataChannel synchronously and start listening immediately.
+
+        aiortc emits `datachannel` from inside SCTP receive processing; if we
+        defer binding to a later event-loop tick, the peer's first DataChannel
+        message (e.g. the auth frame) can arrive before the `message` listener
+        is attached and be lost. Keep the listener setup completely
+        synchronous so no inbound frame can slip through.
+        """
+        self._dc = dc
+        self._configureDataChannel()
+
+    def _configureDataChannel(self) -> None:
         if not util.supports.binaryBlob or util.supports.reliable:
             self.dataChannel.binaryType = "arraybuffer"
 
         log.debug('Configuring DataChannel')
+
+        @self.dataChannel.on('message')
+        async def on_datachannel_message(msg):
+            log.debug(f'DC#${self.connectionId} received message')
+            await self._handleDataMessage(msg)
+
+        @self.dataChannel.on('close')
+        async def on_datachannel_close():
+            log.debug(f'DC#${self.connectionId} dc closed for: {self.peer}')
+            await self.close()
 
         @self.dataChannel.on('open')
         async def on_datachannel_open():
@@ -134,17 +155,8 @@ class DataConnection(BaseConnection):
             # dataChannel already moved to open state
             # and we may miss the 'open' event
             # so lets not rely on that
-            await on_datachannel_open()
-
-        @self.dataChannel.on('message')
-        async def on_datachannel_message(msg):
-            log.debug(f'DC#${self.connectionId} received message')
-            await self._handleDataMessage(msg)
-
-        @self.dataChannel.on('close')
-        async def on_datachannel_close():
-            log.debug(f'DC#${self.connectionId} dc closed for: {self.peer}')
-            await self.close()
+            self._open = True
+            self.emit(ConnectionEventType.Open)
 
     async def _handleDataMessage(self, data) -> None:
         """Handle a DataChannel message."""

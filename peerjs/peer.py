@@ -314,8 +314,14 @@ class Peer(AsyncIOEventEmitter):
                 _payload=payload,
                 metadata=payload.get('metadata', None)
                 )
-            await connection.start()
+            # Register before negotiation: the DataChannel can fire before
+            # start() returns, and Negotiator resolves the connection by id.
             self._addConnection(peerId, connection)
+            try:
+                await connection.start()
+            except Exception:
+                await connection.close()
+                raise
             self.emit(PeerEventType.Connection, connection)
         else:
             log.warning('Received malformed connection type: %s',

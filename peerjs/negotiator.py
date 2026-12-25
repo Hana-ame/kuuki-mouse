@@ -161,10 +161,16 @@ class Negotiator:
         # Fired between offer and answer, so options should already be saved
         # in the options hash.
         @peerConnection.on("datachannel")
-        async def peerconn_ondatachanel(dataChannel):
+        def peerconn_ondatachanel(dataChannel):
             log.debug("Received data channel %r", dataChannel)
             connection = provider.getConnection(peerId, connectionId)
-            await connection.initialize(dataChannel)
+            if connection is None:
+                log.warning("DataChannel arrived before connection %s was registered",
+                            connectionId)
+                return
+            # Must be synchronous: attach the `message` listener inside the
+            # SCTP receive path, before the first DataChannel frame is emitted.
+            connection.bind_data_channel(dataChannel)
 
         # MEDIACONNECTION.
         log.debug("Listening for remote stream.")

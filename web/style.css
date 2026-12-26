@@ -150,8 +150,8 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .key.wide { flex: 1.9 1 0; font-size: 13px; }
 .key.space { flex: 4.2 1 0; font-size: 13px; }
 /* 仅收窄第二行：键宽与第三行字母一致，使 s-z、k-m 同列（其他行保持原样） */
-.main-row-1 .kbd-spacer { flex: 0 0 calc((100% - 40px) / 10.25 * .55 - 5px); }
-.main-row-1 .key { flex: 0 0 calc((100% - 40px) / 10.25); }
+.main-row-1 .kbd-spacer { flex: 0 0 calc((100% - 58px) / 10.25 * .55 - 5px); }
+.main-row-1 .key { flex: 0 0 calc((100% - 58px) / 10.25 + 2px); }
 .key.shift-on { background: rgba(34,211,238,.25); border-color: var(--accent); color: #a5f3fc; }
 .key.comma { font-size: 20px; }
 

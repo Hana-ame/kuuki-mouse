@@ -64,8 +64,8 @@ check('键盘页布局：Termux 式 3 行紧凑 extra-keys（38px 行高）贴�
     && !/\.kbd-row \{[^}]*flex: 1 1 0/.test(css)
     && !/\.key \{[^}]*height: auto/.test(css), true);
 check('主键盘只收窄第二行：第二行键宽对齐第三行字母，使 s-z / k-m 同列，其余行保持 flex 原样',
-    /\.main-row-1 \.kbd-spacer \{[^}]*calc\(\(100% - 40px\) \/ 10\.25 \* \.55 - 5px\)/.test(css)
-    && /\.main-row-1 \.key \{[^}]*calc\(\(100% - 40px\) \/ 10\.25\)/.test(css)
+    /\.main-row-1 \.kbd-spacer \{[^}]*calc\(\(100% - 58px\) \/ 10\.25 \* \.55 - 5px\)/.test(css)
+    && /\.main-row-1 \.key \{[^}]*calc\(\(100% - 58px\) \/ 10\.25 \+ 2px\)/.test(css)
     && /\.key\.fn \{[^}]*flex: 1\.35 1 0/.test(css)
     && /\.key\.wide \{[^}]*flex: 1\.9 1 0/.test(css)
     && /\.key\.space \{[^}]*flex: 4\.2 1 0/.test(css)

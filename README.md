@@ -332,6 +332,23 @@ pip 上的 peerjs-python (1.5.1) 是把 JS 版 PeerJS 直接翻译的移植版, 
 
 fork 版本同 JS 版 PeerJS 服务器协议互通 (手机浏览器用官方 JS 版), 无兼容问题。
 
+## v2 受控端（`kuuki-pad.exe`）：默认 PeerJS，可选 `--addr` 本地 HTTP+WS
+
+v2 手机 pad 的默认传输仍是 **PeerJS**：不传 `--addr` 时不创建任何本地监听端口，手机打开 GitHub Pages（`https://hana-ame.github.io/kuuki-mouse/v2/`）经公开 PeerJS broker 直连。
+
+只有显式传入 `--addr HOST:PORT` 才开启本地 WS：
+
+```powershell
+kuuki-pad.exe --addr 127.0.0.1:8788   # 只本机可访问
+kuuki-pad.exe --addr 0.0.0.0:8788     # 局域网手机可访问（token 仍强制）
+```
+
+- 同一个端口同时 **serve HTTP + WS**：`/` 返回最新的 `web/` 手机页面（与 GitHub Pages 同一套 UI/键盘），`/ws` 是 Link v1 WebSocket 端点（不需要再单独开静态服务器）。
+- 本地页是 HTTP 源，页面会自动改用同源 `ws://<addr>/ws`；GitHub Pages 是 HTTPS 源，仍走 PeerJS。也支持 URL 加 `?transport=ws` 强制走同源 WS。
+- WS 连接和 PeerJS 连接共用同一个 `MultiSourceIngress` + 帧分类器（auth/session/分块/心跳/错误模型一致）；PeerJS 始终是 `preferred`。
+- `--addr` 未给定时 WS source 保持 disabled，`--selftest` 的 `listening_socket` 为 `false`；给定 `--addr` 后打印的 `本机打开` URL 已带房间码和 token（形如 `http://127.0.0.1:8788/#/<房间码>?token=<token>`）。
+- 第三个数据源槽位 `alpha` 目前是**协议扩展钩子**（`MultiSourceIngress.register_source("alpha")` + `register_protocol(...)`），没有接任何具体网络实现；它和 WS/PeerJS 共用分类器，方便以后接入自定义隧道。
+
 ## KA 常驻部署：交互式计划任务与重启（重要）
 
 KA（`DESKTOP-KA08GRL`）上的受控端 `kuuki-pad.exe` 通过 Windows **计划任务**常驻，**不要经 SSH 直接重启**。

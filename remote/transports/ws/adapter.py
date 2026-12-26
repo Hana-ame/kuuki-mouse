@@ -1,14 +1,22 @@
-"""Retained WebSocket source adapter (kept, but disabled by default).
+"""Optional local HTTP+WS source adapter for the phone pad.
 
-The CLI no longer starts this listener — PeerJS is the active source and the
-local machine opens no port. If WS is enabled in the future, every WebSocket
-connection feeds the same `MultiSourceIngress` + classifier as PeerJS.
+Disabled by default: the v2 controlled end is PeerJS-only and opens no local
+port unless the operator explicitly passes ``--addr HOST:PORT``. When enabled,
+one aiohttp server on that address serves BOTH the current ``web/`` phone page
+over HTTP and the Link v1 WebSocket endpoint at ``/ws``. Every WebSocket
+connection feeds the shared ``MultiSourceIngress`` + classifier, the same one
+PeerJS uses, so the two sources share auth/session/chunk/protocol handling.
+
+The served page is ``web/`` (same files as GitHub Pages). On an HTTP origin the
+page auto-selects same-origin WebSocket; on GitHub Pages (HTTPS) it keeps
+using PeerJS.
 """
 from __future__ import annotations
 
 import itertools
 import json
 import logging
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +25,22 @@ from aiohttp import WSMsgType, web
 from remote.core.ingress import MultiSourceIngress
 
 log = logging.getLogger("kuuki.agent.ws")
-STATIC_DIR = Path(__file__).with_name("static")
+
+
+def _default_web_dir() -> Path:
+    """Locate the shared phone page in source checkout and PyInstaller bundle."""
+    frozen = getattr(sys, "frozen", False)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if frozen and meipass:
+        bundled = Path(meipass) / "web"
+        if bundled.is_dir():
+            return bundled
+    # remote/transports/ws/adapter.py -> repo root/web
+    return Path(__file__).resolve().parents[3] / "web"
 
 
 class WsPadTransport:
-    """Optional local HTTP+WS listener feeding `source="ws"` into the ingress."""
+    """Optional local HTTP+WS listener feeding ``source="ws"`` into the ingress."""
 
     def __init__(
         self,
@@ -30,6 +49,7 @@ class WsPadTransport:
         coordinator: Any,
         *,
         ingress: MultiSourceIngress | None = None,
+        static_dir: Path | str | None = None,
     ) -> None:
         self.config = config
         self.router = router
@@ -41,11 +61,15 @@ class WsPadTransport:
             token_required=bool(getattr(config, "token_required", True)),
         )
         self.limits = self.ingress.limits
-        if "ws" not in self.ingress.sources:
-            self.ingress.register_source("ws", preferred=False, enabled=False,
-                                         description="保留通道：本地 WebSocket（当前不启用）")
-        self.host = getattr(config, "host", "127.0.0.1")
-        self.port = int(getattr(config, "port", 0) or 0)
+        # Constructing this adapter means WS was explicitly requested via --addr:
+        # enable the retained "ws" source on the (possibly shared) ingress.
+        self.ingress.register_source(
+            "ws", preferred=False, enabled=True,
+            description="可选通道：本地 HTTP+WS（仅 --addr 显式开启，与 PeerJS 共用分类器）",
+        )
+        self.host = str(getattr(config, "ws_host", None) or getattr(config, "host", "127.0.0.1"))
+        self.port = int(getattr(config, "ws_port", None) or getattr(config, "port", 0) or 0)
+        self.static_dir = Path(static_dir) if static_dir is not None else _default_web_dir()
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._seq = itertools.count(1)
@@ -55,23 +79,27 @@ class WsPadTransport:
         app.router.add_get("/", self._index)
         app.router.add_get("/health", self._health)
         app.router.add_get("/ws", self._websocket)
-        app.router.add_get("/static/{name}", self._static)
+        # Same static tree as GitHub Pages (style.css / app.js / vendor / icons / ...).
+        app.router.add_get("/{path:.*}", self._asset)
         return app
 
     async def _index(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
-
-    async def _static(self, request: web.Request) -> web.StreamResponse:
-        name = request.match_info.get("name", "")
-        if "/" in name or "\\" in name or name.startswith("."):
-            raise web.HTTPNotFound()
-        path = STATIC_DIR / name
-        if not path.is_file():
-            raise web.HTTPNotFound()
-        return web.FileResponse(path, headers={"Cache-Control": "no-store"})
+        return web.FileResponse(self.static_dir / "index.html", headers={"Cache-Control": "no-store"})
 
     async def _health(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "service": "kuuki-agent-pad", "protocol": 1})
+
+    async def _asset(self, request: web.Request) -> web.StreamResponse:
+        rel = request.match_info.get("path", "")
+        if not rel or rel.endswith("/") or "\\" in rel:
+            raise web.HTTPNotFound()
+        root = self.static_dir.resolve()
+        target = (root / rel).resolve()
+        if target != root and root not in target.parents:
+            raise web.HTTPNotFound()
+        if not target.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(target, headers={"Cache-Control": "no-store"})
 
     async def start(self) -> None:
         self._runner = web.AppRunner(self.make_app(), access_log=None)
@@ -83,7 +111,16 @@ class WsPadTransport:
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
+        self._site = None
         await self.ingress.close_source("ws")
+
+    @property
+    def bound_port(self) -> int:
+        """Actual listening port (useful when constructed with port 0 in tests)."""
+        server = getattr(self._site, "_server", None)
+        if server is None or not server.sockets:
+            return self.port
+        return int(server.sockets[0].getsockname()[1])
 
     def attach_websocket(self, ws: web.WebSocketResponse, remote: str | None = None):
         """Wrap any prepared aiohttp WebSocket as an ingress `ws` channel."""

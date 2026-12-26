@@ -30,6 +30,7 @@ REQUIRED = {
         "remote.core.schema",
         "remote.core.session",
         "remote.transports.peerjs.adapter",
+        "remote.transports.ws.adapter",
         "remote.ice",
     ],
     "四大模块": [
@@ -54,6 +55,7 @@ REQUIRED = {
         "aioice",
         "pyee.asyncio",
         "aiohttp",
+        "aiohttp.web",
         "websockets",
         "pylibsrtp",
     ],

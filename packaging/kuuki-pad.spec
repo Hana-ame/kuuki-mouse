@@ -1,8 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec —— 构建 v2 受控端 ``kuuki-pad.exe`` (仅 Windows)。
 
-定位: feat/peerjs-ingress-v2 的 PeerJS 手机 pad 受控端 (``python -m remote.app``)。
-控制端是 GitHub Pages 上的手机 Web 页面，不需要进包。
+定位: feat/peerjs-ingress-v2 的 pad 受控端 (``python -m remote.app``)。
+控制端默认是 GitHub Pages 手机 Web；``--addr`` 本地 HTTP+WS 页面与 GitHub Pages
+共用仓库 ``web/`` 静态树，因此把 ``web/`` 一起打进包，默认不监听任何端口。
 
 为什么是 onedir: aiortc / av 带大量 DLL，onefile 每次启动都解压到临时目录，
 冷启动慢且容易被杀软拦截；onedir 解压即用。
@@ -59,6 +60,7 @@ project_hidden = (
     + _collect("remote.core")
     + _collect("remote.modules")
     + _collect("remote.transports.peerjs")
+    + _collect("remote.transports.ws")
     + [
         # 函数体内 import，静态分析抓不到
         "remote.ice",
@@ -123,7 +125,12 @@ hiddenimports = list(
 )
 
 binaries = _libs("av") + _libs("aiortc") + _libs("aioice") + _libs("pylibsrtp")
-datas = _data("av") + _data("aiortc")
+datas = (
+    _data("av")
+    + _data("aiortc")
+    # --addr 本地 HTTP+WS 页面直接复用 GitHub Pages 的 web/ 静态树
+    + [(os.path.join(ROOT, "web"), "web")]
+)
 
 a = Analysis(
     [os.path.join(SPECPATH, "pad_entry.py")],

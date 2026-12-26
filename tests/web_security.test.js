@@ -18,7 +18,7 @@ function check(name, got, want) {
     } else console.log(`  ok   ${name}`);
 }
 
-function makeEnv({ hash = '', search = '', seed = null } = {}) {
+function makeEnv({ hash = '', search = '', seed = null, protocol = 'https:', host = 'hana-ame.github.io' } = {}) {
     const els = {};
     const handlers = {};
     function mkEl(tag) {
@@ -48,7 +48,7 @@ function makeEnv({ hash = '', search = '', seed = null } = {}) {
     const store = new Map();
     if (seed) store.set('kuuki_pair_v1', JSON.stringify(seed));
     const historyCalls = [];
-    const location = { hash, pathname: '/v2/', search };
+    const location = { hash, pathname: '/v2/', search, protocol, host };
     class FakeConn {
         constructor() { this.handlers = {}; this.sent = []; this.open = true; }
         on(ev, fn) { this.handlers[ev] = fn; }
@@ -64,6 +64,15 @@ function makeEnv({ hash = '', search = '', seed = null } = {}) {
         }
         destroy() { this.destroyed = true; }
         reconnect() {}
+    }
+    class FakeWebSocket {
+        constructor(url) {
+            this.url = url; this.readyState = 0; this.sent = [];
+            this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
+            FakeWebSocket.last = this;
+        }
+        send(text) { this.sent.push(JSON.parse(text)); }
+        close() { this.readyState = 3; if (this.onclose) this.onclose(); }
     }
     const sandbox = {
         console, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -84,9 +93,10 @@ function makeEnv({ hash = '', search = '', seed = null } = {}) {
         navigator: { vibrate() {} },
         requestAnimationFrame: (fn) => setTimeout(fn, 0),
         Peer: FakePeer,
+        WebSocket: FakeWebSocket,
     };
     vm.runInNewContext(src, sandbox);
-    return { sandbox, els, store, historyCalls, FakePeer, location };
+    return { sandbox, els, store, historyCalls, FakePeer, FakeWebSocket, location };
 }
 
 console.log('--- 生产模式：扫码后清地址栏、无调试面、仍可认证 ---');
@@ -123,6 +133,31 @@ console.log('--- 1008 未授权：停止重连并清除本地配对 ---');
     check('1008 后清除 sessionStorage 配对', env.store.has('kuuki_pair_v1'), false);
     check('显示重新扫码提示', String(env.els.authBanner.textContent).includes('重新扫最新二维码'), true);
     check('状态显示未授权', String(env.els.statusText.textContent).includes('未授权'), true);
+}
+
+console.log('--- 本地 --addr HTTP 页：自动走同源 WS，不走 PeerJS ---');
+{
+    const env = makeEnv({ hash: '#/ABCDE?token=wstok', protocol: 'http:', host: '192.168.1.5:8788' });
+    const ws = env.FakeWebSocket.last;
+    check('HTTP 页创建同源 /ws 连接', ws && ws.url, 'ws://192.168.1.5:8788/ws');
+    check('HTTP 页不创建 PeerJS', env.FakePeer.last, undefined);
+    ws.readyState = 1;
+    ws.onopen();
+    check('WS 首帧是 auth', ws.sent[0] && ws.sent[0].k, 'auth');
+    check('WS auth 帧携带 token', ws.sent[0].token, 'wstok');
+    ws.onmessage({ data: JSON.stringify({ v: 1, k: 'res', id: ws.sent[0].id, ok: true, result: { session: 's1' } }) });
+    check('WS 认证后显示已连接', String(env.els.statusText.textContent).includes('已连接'), true);
+}
+
+console.log('--- ?transport=ws 在 HTTPS 页使用 WSS ---');
+{
+    const env = makeEnv({
+        hash: '#/ABCDE?token=wstok', search: '?transport=ws',
+        protocol: 'https:', host: 'example.test',
+    });
+    const ws = env.FakeWebSocket.last;
+    check('HTTPS + ?transport=ws 使用 wss://', ws && ws.url, 'wss://example.test/ws');
+    check('显式 ws 模式不创建 PeerJS', env.FakePeer.last, undefined);
 }
 
 console.log(fail ? `\n${fail} 项失败` : '\n全部通过');

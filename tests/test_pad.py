@@ -1,4 +1,4 @@
-"""Tests for the new controlled-end pad (Link v1 over PeerJS, no local HTTP/WS).
+"""Tests for the new controlled-end pad (Link v1 over PeerJS; optional local HTTP+WS).
 
 These tests use an in-memory fake PeerJS Peer/DataConnection so they never
 touch the public broker, the network, or the real mouse/keyboard/clipboard.
@@ -12,7 +12,7 @@ import time
 from peerjs.enums import ConnectionEventType, PeerEventType
 
 from remote.app.bootstrap import build_runtime
-from remote.app.cli import PAGE_URL, pair_url
+from remote.app.cli import PAGE_URL, make_config, pair_url, parse_args, parse_ws_addr, ws_pair_url
 from remote.app.config import AppConfig
 from remote.transports.peerjs import FrameChunker, PeerJsPadTransport
 from remote.transports.peerjs.adapter import CHUNK_CHARS, encode_frames
@@ -279,14 +279,17 @@ def test_github_pages_assets_and_pairing_url():
     assert "kuuki pad" in html
     assert "Google 拼音" in html
     assert 'id="touchpad"' in html and 'id="keyboard"' in html and 'id="airToggle"' in html
-    assert 'href="style.css"' in html and 'src="app.js"' in html
+    assert 'href="style.css' in html and 'src="app.js' in html
     assert 'src="vendor/peerjs.min.js"' in html
     assert "/static/" not in html
     assert ".kbd-row" in css
     assert "Mahony" in js
     assert "new Peer()" in js and "peer.connect(" in js
     assert "serialization: 'json'" in js
-    assert "WebSocket" not in js and "/ws" not in js and "location.host" not in js
+    # Optional same-origin WS for --addr local page; GitHub Pages stays PeerJS.
+    assert "new WebSocket(" in js and "/ws" in js and "location.host" in js
+    assert "WS_MODE" in js
+    assert "ws: wss:" in html
     assert (web / "vendor" / "peerjs.min.js").stat().st_size > 50000
     assert pair_url("ABCDE", "tok-1") == f"{PAGE_URL}#/ABCDE?token=tok-1"
     assert PAGE_URL == "https://hana-ame.github.io/kuuki-mouse/v2/"
@@ -299,6 +302,81 @@ def test_github_pages_assets_and_pairing_url():
     assert desc["peer_id"] == "kuuki-mouse-ABCDE"
     assert desc["ingress"]["sources"]["peerjs"]["preferred"] is True
     assert desc["ingress"]["sources"]["ws"]["enabled"] is False
+
+
+def test_cli_ws_addr_is_explicit_opt_in_and_shares_peerjs_ingress():
+    # default: no --addr -> no WS listener / source disabled
+    default_args = parse_args(["--room", "abcd", "--token", "tok", "--no-qr"])
+    default_cfg = make_config(default_args)
+    assert default_cfg.ws_host is None and default_cfg.ws_port is None
+    # --addr allows host:port, :port, [ipv6]:port; invalid forms are rejected
+    assert parse_ws_addr("127.0.0.1:8788") == ("127.0.0.1", 8788)
+    assert parse_ws_addr(":8788") == ("0.0.0.0", 8788)
+    assert parse_ws_addr("[::1]:8788") == ("::1", 8788)
+    for bad in ("", "not-an-addr", "127.0.0.1:0", "127.0.0.1:99999", "[::1]8788"):
+        try:
+            parse_ws_addr(bad)
+            assert False, f"expected ValueError for {bad!r}"
+        except ValueError:
+            pass
+    args = parse_args(["--room", "abcde", "--token", "tok", "--addr", "127.0.0.1:8788", "--no-qr"])
+    cfg = make_config(args)
+    assert (cfg.ws_host, cfg.ws_port) == ("127.0.0.1", 8788)
+    assert ws_pair_url("127.0.0.1", 8788, "ABCDE", "tok") == "http://127.0.0.1:8788/#/ABCDE?token=tok"
+    assert ws_pair_url("0.0.0.0", 8788, "ABCDE", None) == "http://127.0.0.1:8788/#/ABCDE"
+    # WsPadTransport enables the ws source on the shared MultiSourceIngress; peerjs stays preferred
+    rt = build_runtime()
+    peer = PeerJsPadTransport(cfg, rt.router, rt.coordinator)
+    assert peer.ingress.describe()["sources"]["ws"]["enabled"] is False
+    from remote.transports.ws import WsPadTransport
+
+    ws = WsPadTransport(cfg, rt.router, rt.coordinator, ingress=peer.ingress)
+    assert ws.ingress is peer.ingress
+    desc = peer.ingress.describe()
+    assert desc["sources"]["peerjs"]["preferred"] is True
+    assert desc["sources"]["peerjs"]["enabled"] is True
+    assert desc["sources"]["ws"]["preferred"] is False
+    assert desc["sources"]["ws"]["enabled"] is True
+
+
+def test_ws_http_listener_serves_current_web_page_and_links_v1():
+    async def go():
+        import aiohttp
+
+        rt = build_runtime()
+        cfg = AppConfig(
+            room="ABCDE", token="tok", token_required=True,
+            ws_host="127.0.0.1", ws_port=0,
+        )
+        peer = PeerJsPadTransport(cfg, rt.router, rt.coordinator)
+        from remote.transports.ws import WsPadTransport
+
+        ws = WsPadTransport(cfg, rt.router, rt.coordinator, ingress=peer.ingress)
+        await ws.start()
+        try:
+            port = ws.bound_port
+            assert port > 0
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.1:{port}/") as resp:
+                    assert resp.status == 200
+                    page = await resp.text()
+                    assert "kuuki pad" in page and "app.js?v=" in page
+                async with session.get(f"http://127.0.0.1:{port}/app.js") as resp:
+                    assert resp.status == 200
+                    assert "new WebSocket(" in await resp.text()
+                async with session.get(f"http://127.0.0.1:{port}/%2e%2e/README.md") as resp:
+                    assert resp.status == 404
+                async with session.ws_connect(f"ws://127.0.0.1:{port}/ws") as sock:
+                    await sock.send_json({
+                        "v": 1, "k": "auth", "id": 1, "protocol": 1, "token": "tok",
+                        "client": {"name": "test-ws"},
+                    })
+                    msg = await sock.receive_json(timeout=2)
+                    assert msg["k"] == "res" and msg["ok"] is True
+        finally:
+            await ws.stop()
+
+    run(go())
 
 
 def _dummy_router():

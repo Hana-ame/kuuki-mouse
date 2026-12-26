@@ -26,7 +26,7 @@ function check(name, got, want) {
     }
 }
 
-// ---------------- 静态资源与 PeerJS-only 检查 ----------------
+// ---------------- 静态资源与传输检查（默认 PeerJS；--addr 本地页可选同源 WS） ----------------
 console.log('--- GitHub Pages 静态资源 ---');
 check('index.html 引用 style.css', /href="style\.css(\?[^"]*)?"/.test(html), true);
 check('index.html 引用 vendor/peerjs.min.js', html.includes('src="vendor/peerjs.min.js"'), true);
@@ -34,11 +34,13 @@ check('index.html 引用 app.js', /src="app\.js(\?[^"]*)?"/.test(html), true);
 check('index.html 不再引用 /static/ 或 mqtt', html.includes('/static/') || html.includes('mqtt'), false);
 check('index.html 无第三方 CDN 回退', /unpkg|cdn\.|document\.write/.test(html), false);
 check('index.html 包含 CSP', html.includes('Content-Security-Policy') && html.includes("script-src 'self'"), true);
+check('index.html CSP 允许 WS 连接（本地 --addr 页同源 /ws）',
+    html.includes("connect-src 'self'") && html.includes('ws: wss:'), true);
 check('vendor/peerjs.min.js 存在', fs.existsSync(path.join(ROOT, 'web', 'vendor', 'peerjs.min.js')), true);
-check('app.js 不包含 WebSocket / /ws / location.host',
-    /WebSocket|\/ws\b|location\.host/.test(src), false);
-check('app.js 使用 PeerJS 建立 DataConnection',
-    src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
+check('app.js 默认 PeerJS，同时支持 --addr 本地页同源 WS',
+    src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'")
+    && src.includes('new WebSocket(') && src.includes('/ws') && src.includes('location.host')
+    && src.includes('WS_MODE'), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
 check('键盘页布局：16 列 × 5 行紧凑 extra-keys（38px 行高）贴主键盘上方，左侧全键盘左缘 + 右侧导航/方向键，无宽 ⌫/Enter',
     /#view-keys \{[^}]*justify-content: flex-end/.test(css)

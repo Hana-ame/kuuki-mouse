@@ -1,4 +1,4 @@
-"""Runtime config for the local phone pad controlled end (PeerJS)."""
+"""Runtime config for the local phone pad controlled end (PeerJS + optional WS)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,3 +18,6 @@ class AppConfig:
     ice_servers: Any = None
     qr: bool = True
     qr_file: str = "pair_pad.png"
+    # Optional local HTTP+WS listener. None = disabled (default PeerJS-only).
+    ws_host: str | None = None
+    ws_port: int | None = None

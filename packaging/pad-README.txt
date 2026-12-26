@@ -1,7 +1,8 @@
 kuuki-pad —— kuuki-mouse v2 手机控制端的受控端 (Windows 控制台程序)
 
-功能：鼠标 / 键盘 / 剪贴板 / 截屏操作，Phone Web 控制端通过 PeerJS 直连。
-不监听任何本机 HTTP/WebSocket 端口；只需本机出方向访问公开 PeerJS broker。
+功能：鼠标 / 键盘 / 剪贴板 / 截屏操作，Phone Web 控制端默认通过 PeerJS 直连。
+默认不监听任何本机 HTTP/WebSocket 端口；只需本机出方向访问公开 PeerJS broker。
+传入 --addr HOST:PORT 时额外开启本地 HTTP+WS（同一端口 serve 手机页面与 /ws）。
 
 两种装法：
 
@@ -21,6 +22,9 @@ kuuki-pad —— kuuki-mouse v2 手机控制端的受控端 (Windows 控制台�
 常用参数：
   --room <房间码>       房间码（默认随机 10 位，PeerJS ID = kuuki-mouse-<房间码>）
   --token <口令>        访问口令（默认随机；手机页面 URL 的 ?token= 要用）
+  --addr <HOST:PORT>    可选：显式开启本地 HTTP+WS 通道并监听此地址
+                        （同端口 serve 手机页 + /ws；默认不传=只开 PeerJS、不监听端口）
+                        本地页 URL 会打印为 http://<addr>/#/<房间码>?token=<token>
   --no-qr               不生成/打印二维码
   --qr-file <路径>      二维码 PNG 输出位置（默认 pair_pad.png）
   --selftest            只打印运行环境与 op 清单，不连接 broker

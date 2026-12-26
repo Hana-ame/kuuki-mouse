@@ -1,4 +1,5 @@
-// kuuki-mouse phone pad — GitHub Pages client (Link v1 over PeerJS DataChannel)
+// kuuki-mouse phone pad — GitHub Pages / local HTTP client
+// (Link v1 over PeerJS DataChannel by default; same-origin WS on the optional --addr page)
 (() => {
   'use strict';
 
@@ -11,6 +12,10 @@
   const CHUNK_TTL_MS = 30000;
   const MAX_CHUNK_SESSIONS = 8;
   const PAIR_STORAGE_KEY = 'kuuki_pair_v1';
+  // GitHub Pages 是 https → PeerJS；--addr 本地页是 http → 同源 /ws。
+  // 也允许 ?transport=ws 显式指定（测试 / 反代 HTTPS 场景）。
+  const WS_MODE = location.protocol === 'http:'
+    || new URLSearchParams(location.search || '').get('transport') === 'ws';
 
   const $ = (id) => document.getElementById(id);
   const DEG = Math.PI / 180;
@@ -55,7 +60,7 @@
     window.visualViewport.addEventListener('resize', syncViewportHeight);
   }
 
-  // ---------------- protocol / transport (PeerJS DataChannel, no local server) ----------------
+  // ---------------- protocol / transport (PeerJS default; optional same-origin WS) ----------------
   const state = {
     room: '', authed: false, peer: null, conn: null, seq: 0, pending: new Map(),
     reconnectMs: 600, reconnectTimer: null, stoppedReconnect: false,
@@ -262,13 +267,84 @@
         clearStoredPairing();
         state.stoppedReconnect = true;
         setDot('off'); setStatus('已断开（未授权）');
-        showBanner('服务器拒绝认证（token 无效或已过期）。请重新扫最新二维码。');
+        showBanner(WS_MODE
+          ? '服务器拒绝认证（token 无效或已过期）。请重新打开电脑终端里打印/二维码的最新本机地址。'
+          : '服务器拒绝认证（token 无效或已过期）。请重新扫最新二维码。');
       } else if (msg.code === 1002) {
         state.stoppedReconnect = true;
         setDot('off'); setStatus('协议错误');
         showBanner(`协议错误：${msg.reason || 'invalid frame'}。请刷新页面重试。`);
       }
     }
+  }
+
+  function beginAuth(conn) {
+    setStatus('已连上，正在认证…');
+    const id = ++state.seq;
+    const authFrame = {
+      v: 1, k: 'auth', id, protocol: 1, token: authToken,
+      client: { name: 'web-pad', version: '0.2.0' },
+      limits: { max_frame_bytes: 131072 },
+    };
+    const timer = setTimeout(() => {
+      if (state.pending.has(id)) {
+        state.pending.delete(id);
+        toast('认证超时', true);
+        try { conn.close(); } catch {}
+      }
+    }, 10000);
+    state.pending.set(id, {
+      timer,
+      resolve: (result) => {
+        state.authed = true;
+        state.session = (result && result.session) || '';
+        state.server = (result && result.server) || null;
+        state.reconnectMs = 600;
+        state.stoppedReconnect = false;
+        setDot('on');
+        setStatus(`已连接 · 会话 ${state.session}`);
+        refreshScreenInfo();
+      },
+      reject: (err) => {
+        const code = err && err.error && err.error.code;
+        setDot('off'); setStatus('认证失败');
+        if (code === 'unauthorized') {
+          clearStoredPairing();
+          state.stoppedReconnect = true;
+          showBanner('认证失败：token 不正确或已过期。请重新扫描电脑终端/二维码里的最新配对地址。');
+        } else toast(err.message || '认证失败', true);
+      },
+    });
+    if (!peerSend(authFrame)) {
+      clearTimeout(timer);
+      state.pending.delete(id);
+      toast('发送认证失败', true);
+    }
+  }
+
+  function onConnData(conn, data) {
+    if (state.conn !== conn) return;
+    const msg = feedChunk(data);
+    if (msg) handleFrame(msg);
+  }
+
+  function onConnGone(conn) {
+    if (state.conn !== conn) return;
+    state.authed = false;
+    rejectPending('连接断开');
+    state.dragPending = false;
+    resetDragUI();
+    resetKeyboardMods();
+    state.conn = null;
+    if (state.serverClose && state.serverClose.code === 1008) state.stoppedReconnect = true;
+    if (state.stoppedReconnect) {
+      setDot('off');
+      if (!state.serverClose || state.serverClose.code !== 1008) setStatus('已断开');
+      return;
+    }
+    setDot('warn');
+    setStatus(WS_MODE ? '连接断开，重连 WS 中…' : '连接断开，重连中…');
+    scheduleReconnect();
   }
 
   function dialHost(peer) {
@@ -284,86 +360,53 @@
 
     conn.on('open', () => {
       if (state.conn !== conn) return;
-      setStatus('已连上，正在认证…');
-      const id = ++state.seq;
-      const authFrame = {
-        v: 1, k: 'auth', id, protocol: 1, token: authToken,
-        client: { name: 'web-pad', version: '0.2.0' },
-        limits: { max_frame_bytes: 131072 },
-      };
-      const timer = setTimeout(() => {
-        if (state.pending.has(id)) {
-          state.pending.delete(id);
-          toast('认证超时', true);
-          try { conn.close(); } catch {}
-        }
-      }, 10000);
-      state.pending.set(id, {
-        timer,
-        resolve: (result) => {
-          state.authed = true;
-          state.session = (result && result.session) || '';
-          state.server = (result && result.server) || null;
-          state.reconnectMs = 600;
-          state.stoppedReconnect = false;
-          setDot('on');
-          setStatus(`已连接 · 会话 ${state.session}`);
-          refreshScreenInfo();
-        },
-        reject: (err) => {
-          const code = err && err.error && err.error.code;
-          setDot('off'); setStatus('认证失败');
-          if (code === 'unauthorized') {
-            clearStoredPairing();
-            state.stoppedReconnect = true;
-            showBanner('认证失败：token 不正确或已过期。请重新扫描电脑终端/二维码里的最新配对地址。');
-          } else toast(err.message || '认证失败', true);
-        },
-      });
-      if (!peerSend(authFrame)) {
-        clearTimeout(timer);
-        state.pending.delete(id);
-        toast('发送认证失败', true);
-      }
+      beginAuth(conn);
     });
+    conn.on('data', (data) => onConnData(conn, data));
+    conn.on('close', () => onConnGone(conn));
+    conn.on('error', () => onConnGone(conn));
+  }
 
-    conn.on('data', (data) => {
-      if (state.conn !== conn) return;
-      const msg = feedChunk(data);
-      if (msg) handleFrame(msg);
-    });
-
-    const onGone = () => {
-      if (state.conn !== conn) return;
-      state.authed = false;
-      rejectPending('连接断开');
-      state.dragPending = false;
-      resetDragUI();
-      resetKeyboardMods();
-      state.conn = null;
-      if (state.serverClose && state.serverClose.code === 1008) state.stoppedReconnect = true;
-      if (state.stoppedReconnect) {
-        setDot('off');
-        if (!state.serverClose || state.serverClose.code !== 1008) setStatus('已断开');
-        return;
-      }
-      setDot('warn');
-      setStatus('连接断开，重连中…');
-      scheduleReconnect();
+  function connectWs() {
+    showBanner('');
+    setDot('warn'); setStatus('正在连接本机 WS…');
+    state.authed = false;
+    state.serverClose = null;
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    let ws;
+    try { ws = new WebSocket(`${proto}${location.host}/ws`); }
+    catch (err) { setStatus('WS 初始化失败'); scheduleReconnect(); return; }
+    const conn = {
+      get open() { return ws.readyState === 1; },
+      send(obj) { ws.send(JSON.stringify(obj)); },
+      close() { try { ws.close(); } catch {} },
     };
-    conn.on('close', onGone);
-    conn.on('error', onGone);
+    state.conn = conn;
+    ws.onopen = () => { if (state.conn === conn) beginAuth(conn); };
+    ws.onmessage = (ev) => {
+      if (state.conn !== conn) return;
+      let data;
+      try { data = JSON.parse(ev.data); } catch { return; }
+      onConnData(conn, data);
+    };
+    ws.onclose = () => onConnGone(conn);
+    ws.onerror = () => onConnGone(conn);
   }
 
   function connect() {
     if (state.stoppedReconnect) return;
-    if (!state.room) {
-      setDot('off'); setStatus('缺少房间码');
-      showBanner('缺少房间码：请扫描电脑终端/二维码里的 GitHub Pages 配对地址（形如 https://hana-ame.github.io/kuuki-mouse/#/ABCDE?token=…），不要直接打开裸页面。');
+    clearTimeout(state.reconnectTimer);
+    if (state.conn) return;
+    if (WS_MODE) {
+      connectWs();
       return;
     }
-    clearTimeout(state.reconnectTimer);
-    if (state.peer || state.conn) return;
+    if (!state.room) {
+      setDot('off'); setStatus('缺少房间码');
+      showBanner('缺少房间码：请扫描电脑终端/二维码里的 GitHub Pages 配对地址（形如 https://hana-ame.github.io/kuuki-mouse/v2/#/ABCDE?token=…），不要直接打开裸页面。');
+      return;
+    }
+    if (state.peer) return;
     showBanner('');
     setDot('warn'); setStatus('正在连接 PeerJS…');
     if (typeof Peer === 'undefined') {
@@ -1549,7 +1592,9 @@
     } catch {}
   }
   readPadRect();
-  if (!state.room) {
+  if (WS_MODE) {
+    setStatus('正在连接本机 WS…');
+  } else if (!state.room) {
     setStatus('缺少房间码');
   } else {
     setStatus('正在连接 PeerJS…');

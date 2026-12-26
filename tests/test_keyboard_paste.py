@@ -86,7 +86,7 @@ def test_paste_verifies_and_settles_clipboard_before_ctrl_v():
         assert clip.text == "你好，世界😀"
         assert kb.events, "Ctrl+V must have been sent"
         names = [name for _, _, name in kb.events]
-        assert names == ["ctrl", "v", "v", "ctrl"]
+        assert names == ["ctrl_l", "v", "v", "ctrl_l"]
         assert [kind for kind, _, _ in kb.events] == ["press", "press", "release", "release"]
         first_press = kb.events[0][1]
         set_time = next(t for kind, t, _ in clip.events if kind == "set")

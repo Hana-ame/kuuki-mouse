@@ -139,6 +139,12 @@ async def serve(config: AppConfig, transport: PeerJsPadTransport) -> int:
             except (asyncio.CancelledError, Exception):
                 pass
         await transport.close()
+        release_all = getattr(transport.coordinator, "release_all", None)
+        if callable(release_all):
+            try:
+                await release_all()
+            except Exception:
+                pass
         cleanup_qr_file(config)
     return 0
 

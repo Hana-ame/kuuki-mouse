@@ -25,6 +25,16 @@ SPECIAL_NAMES: dict[str, str] = {
 # Convenience aliases accepted only in chord lists.
 _MOD_ALIASES = {"ctrl": "ctrl", "control": "ctrl", "alt": "alt", "shift": "shift", "cmd": "cmd", "win": "cmd"}
 
+# Resolve generic modifier names to explicit left-side Win32 virtual keys so
+# press/release pairs stay consistent with VK_LMENU / VK_LCONTROL / VK_LSHIFT / VK_LWIN.
+_MODIFIER_KEY_ATTRS: dict[str, str] = {
+    "alt": "alt_l",
+    "ctrl": "ctrl_l",
+    "shift": "shift_l",
+    "cmd": "cmd_l",
+}
+MODIFIER_NAMES: frozenset[str] = frozenset(_MODIFIER_KEY_ATTRS)
+
 
 def canonical_name(raw: str) -> str:
     if not isinstance(raw, str) or raw == "":
@@ -42,6 +52,8 @@ def canonical_name(raw: str) -> str:
 def resolve_key(raw: str):
     """Return a pynput Key / single-char string; raise ValueError on unknown names."""
     name = canonical_name(raw)
+    if name in _MODIFIER_KEY_ATTRS:
+        return getattr(Key, _MODIFIER_KEY_ATTRS[name], getattr(Key, name))
     if name in ("backspace", "enter", "tab", "space", "esc", "delete", "insert", "home", "end",
                 "page_up", "page_down", "up", "down", "left", "right", "shift", "ctrl", "alt",
                 "cmd", "caps_lock", "menu", "print_screen", "pause") or (

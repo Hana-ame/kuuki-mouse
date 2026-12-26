@@ -297,5 +297,48 @@ wheelDown.emit('lostpointercapture', { pointerId: 13 });
 check('lostpointercapture 也会停止滚轮', wheelDown.classList.contains('pressed'), false);
 t.air.enabled = false;
 
+console.log('--- 修饰键 stickyMods 生命周期与拖拽竞态防卡键 ---');
+const modSent = [];
+t.state.authed = true;
+t.state.conn = { open: true, send: (m) => modSent.push(m) };
+const altBtn = els.modStrip.children.find((b) => b.textContent === 'Alt');
+check('找到 Alt 粘滞键按钮', !!altBtn, true);
+// 1) 选中 Alt 后 blur 必须清掉 stickyMods，后续按 t 发 keyboard.key 而非 chord
+altBtn.emit('click', {});
+check('点击 Alt 后进入待命态', els.kbdHint.innerHTML.includes('Alt'), true);
+global.window.emit('blur', {});
+t.tapChar('t');
+const afterBlur = modSent[modSent.length - 1];
+check('blur 后清空 Alt 粘滞键（后续发 keyboard.key）', [afterBlur && afterBlur.op, afterBlur && afterBlur.args], ['keyboard.key', { key: 't' }]);
+// 2) 选中 Alt 后点非 ASCII 字符（，），清掉 stickyMods，后续按 a 发 keyboard.key
+els.modStrip.children.find((b) => b.textContent === 'Alt').emit('click', {});
+t.tapChar('，');
+t.tapChar('a');
+const afterCjk = modSent[modSent.length - 1];
+check('非 ASCII 字符后清空 Alt 粘滞键', [afterCjk && afterCjk.op, afterCjk && afterCjk.args], ['keyboard.key', { key: 'a' }]);
+// 3) 选中 Shift 后 blur 清空 shiftOn
+t.onKeyToken('@shift');
+global.window.emit('blur', {});
+t.tapChar('b');
+const afterShiftBlur = modSent[modSent.length - 1];
+check('blur 后清空 shiftOn', [afterShiftBlur && afterShiftBlur.op, afterShiftBlur && afterShiftBlur.args], ['keyboard.key', { key: 'b' }]);
+// 4) toggleDrag 在 mouse.down 回包未到时 blur -> 必须发 mouse.up 且不进入 dragLocked
+const dragSent = [];
+t.state.authed = true;
+t.state.dragLocked = false;
+t.state.dragPending = false;
+t.state.conn = { open: true, send: (m) => dragSent.push(m) };
+const dragPromise = t.toggleDrag();
+check('toggleDrag 发出 mouse.down 且进入 dragPending', [t.state.dragPending, dragSent[0] && dragSent[0].op], [true, 'mouse.down']);
+global.window.emit('blur', {});
+check('blur 期间立即补发 mouse.up 并清 dragPending', [t.state.dragPending, dragSent.some((m) => m.op === 'mouse.up')], [false, true]);
+const downId = dragSent[0].id;
+t.handleFrame({ v: 1, k: 'res', id: downId, ok: true, result: { button: 'left', down: true } });
+dragPromise.then(() => {
+    check('迟到的 mouse.down 回包不会重新锁死 dragLocked', t.state.dragLocked, false);
+    console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
+    process.exit(fail ? 1 : 0);
+});
+return;
 console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
 process.exit(fail ? 1 : 0);

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from remote.core import InputCoordinator, KuukiError, OpRegistry, OpSpec, Param
 
-from .keys import canonical_name, parse_chord, resolve_key
+from .keys import MODIFIER_NAMES, canonical_name, parse_chord, resolve_key
+
+log = logging.getLogger("kuuki.agent.keyboard")
 
 # Pasting is not "write clipboard + Ctrl+V" back-to-back: Windows delivers
 # WM_CLIPBOARDUPDATE asynchronously, and apps that cache clipboard text may
@@ -17,6 +20,29 @@ CLIPBOARD_SETTLE_S = 0.18
 PASTE_MODIFIER_GAP_S = 0.02
 PASTE_HOLD_S = 0.05
 PASTE_RESTORE_DELAY_S = 0.15
+
+
+def _ensure_modifiers_clean(backend: Any, *, had_modifier: bool, release_failed: bool) -> None:
+    """Fallback modifier cleanup when release failed or OS still reports a modifier down."""
+    stuck: list[str] = []
+    if had_modifier:
+        checker = getattr(backend, "stuck_modifiers", None)
+        if callable(checker):
+            try:
+                stuck = list(checker() or [])
+            except Exception as exc:
+                log.warning("stuck_modifiers check failed: %s", exc)
+    if release_failed or stuck:
+        log.warning(
+            "triggering release_all_modifiers fallback (release_failed=%s, stuck=%s)",
+            release_failed, stuck,
+        )
+        cleaner = getattr(backend, "release_all_modifiers", None)
+        if callable(cleaner):
+            try:
+                cleaner()
+            except Exception as exc:
+                log.warning("release_all_modifiers fallback failed: %s", exc)
 
 
 def register_keyboard_ops(
@@ -38,8 +64,10 @@ def register_keyboard_ops(
                 backend.press(name)
                 coordinator.note_key_down(session_id, name)
             elif action == "release":
-                backend.release(name)
-                coordinator.note_key_up(session_id, name)
+                try:
+                    backend.release(name)
+                finally:
+                    coordinator.note_key_up(session_id, name)
             else:
                 backend.tap(name)
         return {"key": name, "action": action}
@@ -63,21 +91,29 @@ def register_keyboard_ops(
         except ValueError as exc:
             raise KuukiError("bad_request", str(exc), details={"keys": args["keys"]})
         hold_ms = int(args.get("hold_ms", 50))
+        had_modifier = any(name in MODIFIER_NAMES for name in names)
         async with coordinator.locked():
-            pressed: list[str] = []
+            pressed: list[tuple[str, Any]] = []
+            release_failed = False
             try:
                 for name, key in zip(names, resolved):
                     backend.press_resolved(key)
-                    pressed.append(name)
+                    pressed.append((name, key))
                     coordinator.note_key_down(session_id, name)
                 await asyncio.sleep(max(0, hold_ms) / 1000.0)
             finally:
-                for name, key in zip(reversed(pressed), reversed(resolved[: len(pressed)])):
+                for name, key in reversed(pressed):
                     try:
                         backend.release_resolved(key)
+                    except Exception as exc:
+                        release_failed = True
+                        log.warning("chord release(%s) failed: %s", name, exc)
+                    finally:
                         coordinator.note_key_up(session_id, name)
-                    except Exception:
-                        pass
+                if pressed:
+                    _ensure_modifiers_clean(
+                        backend, had_modifier=had_modifier, release_failed=release_failed,
+                    )
         return {"keys": names, "hold_ms": hold_ms}
 
     async def hold_op(args: dict[str, Any], session_id: str) -> dict[str, Any]:
@@ -88,17 +124,24 @@ def register_keyboard_ops(
             resolved = resolve_key(name)
         except ValueError as exc:
             raise KuukiError("bad_request", str(exc), details={"key": raw})
+        had_modifier = name in MODIFIER_NAMES
         async with coordinator.locked():
             backend.press_resolved(resolved)
             coordinator.note_key_down(session_id, name)
+            release_failed = False
             try:
                 await asyncio.sleep(max(0, ms) / 1000.0)
             finally:
                 try:
                     backend.release_resolved(resolved)
+                except Exception as exc:
+                    release_failed = True
+                    log.warning("hold release(%s) failed: %s", name, exc)
+                finally:
                     coordinator.note_key_up(session_id, name)
-                except Exception:
-                    pass
+                _ensure_modifiers_clean(
+                    backend, had_modifier=had_modifier, release_failed=release_failed,
+                )
         return {"key": name, "ms": ms}
 
     async def _await_clipboard_text(text: str) -> None:
@@ -125,20 +168,30 @@ def register_keyboard_ops(
             await _await_clipboard_text(text)
             ctrl = resolve_key("ctrl")
             v = resolve_key("v")
-            pressed: list[Any] = []
+            pressed: list[tuple[str, Any]] = []
+            release_failed = False
             try:
                 backend.press_resolved(ctrl)
-                pressed.append(ctrl)
+                pressed.append(("ctrl", ctrl))
+                coordinator.note_key_down(session_id, "ctrl")
                 await asyncio.sleep(PASTE_MODIFIER_GAP_S)
                 backend.press_resolved(v)
-                pressed.append(v)
+                pressed.append(("v", v))
+                coordinator.note_key_down(session_id, "v")
                 await asyncio.sleep(PASTE_HOLD_S)
             finally:
-                for key in reversed(pressed):
+                for name, key in reversed(pressed):
                     try:
                         backend.release_resolved(key)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        release_failed = True
+                        log.warning("paste release(%s) failed: %s", name, exc)
+                    finally:
+                        coordinator.note_key_up(session_id, name)
+                if pressed:
+                    _ensure_modifiers_clean(
+                        backend, had_modifier=True, release_failed=release_failed,
+                    )
             if restore:
                 # Give the focused app time to read CF_UNICODETEXT after key-up.
                 await asyncio.sleep(PASTE_RESTORE_DELAY_S)

@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import defaultdict
 from typing import Any
+
+log = logging.getLogger("kuuki.agent.coordinator")
+_ALL_MOUSE_BUTTONS = ("left", "middle", "right")
 
 
 class InputCoordinator:
@@ -42,6 +46,14 @@ class InputCoordinator:
             "keys": sorted(self._pressed_keys.get(session_id, set())),
         }
 
+    def _release_all_modifiers_locked(self) -> None:
+        cleaner = getattr(self._keyboard_backend, "release_all_modifiers", None)
+        if callable(cleaner):
+            try:
+                cleaner()
+            except Exception as exc:
+                log.warning("release_all_modifiers failed: %s", exc)
+
     async def release_session(self, session_id: str) -> dict[str, list[str]]:
         """Release every mouse button/key held by this session (disconnect safety)."""
         async with self._lock:
@@ -51,12 +63,50 @@ class InputCoordinator:
                 try:
                     if self._mouse_backend is not None:
                         self._mouse_backend.up(button)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.warning("release_session mouse.up(%s) failed: %s", button, exc)
             for key in reversed(keys):
                 try:
                     if self._keyboard_backend is not None:
                         self._keyboard_backend.release(key)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log.warning("release_session keyboard.release(%s) failed: %s", key, exc)
+            # When no remaining session holds any keys, sweep OS-level modifiers
+            # in case a UIPI/focus transition dropped an earlier key-up.
+            if not any(self._pressed_keys.values()):
+                self._release_all_modifiers_locked()
             return {"mouse": buttons, "keys": keys}
+
+    async def release_all(self) -> dict[str, list[str]]:
+        """Unconditionally release all mouse buttons, tracked keys, and OS modifiers."""
+        async with self._lock:
+            tracked_buttons: set[str] = set()
+            for btns in self._pressed_mouse.values():
+                tracked_buttons.update(btns)
+            self._pressed_mouse.clear()
+
+            tracked_keys: set[str] = set()
+            for ks in self._pressed_keys.values():
+                tracked_keys.update(ks)
+            self._pressed_keys.clear()
+
+            released_mouse: list[str] = []
+            if self._mouse_backend is not None:
+                for button in _ALL_MOUSE_BUTTONS:
+                    try:
+                        self._mouse_backend.up(button)
+                        released_mouse.append(button)
+                    except Exception as exc:
+                        log.warning("release_all mouse.up(%s) failed: %s", button, exc)
+
+            released_keys: list[str] = []
+            if self._keyboard_backend is not None:
+                for key in sorted(tracked_keys, reverse=True):
+                    try:
+                        self._keyboard_backend.release(key)
+                        released_keys.append(key)
+                    except Exception as exc:
+                        log.warning("release_all keyboard.release(%s) failed: %s", key, exc)
+                self._release_all_modifiers_locked()
+
+            return {"mouse": released_mouse, "keys": released_keys}

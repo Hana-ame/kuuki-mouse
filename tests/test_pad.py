@@ -439,7 +439,7 @@ def test_mouse_keyboard_clipboard_ops_over_peerjs_fake():
             r = await c.request("keyboard.chord", {"keys": ["ctrl", "c"], "hold_ms": 0})
             assert r["keys"] == ["ctrl", "c"]
             tail = [(k, getattr(v, "name", v)) for k, v in h.keyboard.calls[-4:]]
-            assert tail == [("press", "ctrl"), ("press", "c"), ("release", "c"), ("release", "ctrl")]
+            assert tail == [("press", "ctrl_l"), ("press", "c"), ("release", "c"), ("release", "ctrl_l")]
 
             # keyboard.paste uses clipboard + ctrl+v
             h.keyboard.calls.clear()
@@ -447,7 +447,7 @@ def test_mouse_keyboard_clipboard_ops_over_peerjs_fake():
             assert r == {"pasted": 5, "method": "clipboard", "restored": False}
             assert h.clipboard.text == "你好，世界"
             seq = [(k, getattr(v, "name", v)) for k, v in h.keyboard.calls]
-            assert seq == [("press", "ctrl"), ("press", "v"), ("release", "v"), ("release", "ctrl")]
+            assert seq == [("press", "ctrl_l"), ("press", "v"), ("release", "v"), ("release", "ctrl_l")]
 
             # clipboard primitives + snapshot/restore
             r = await c.request("clipboard.get_text", {})

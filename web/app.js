@@ -45,7 +45,7 @@
     room: '', authed: false, peer: null, conn: null, seq: 0, pending: new Map(),
     reconnectMs: 600, reconnectTimer: null, stoppedReconnect: false,
     screen: { width: 1920, height: 1080 }, session: '', server: null,
-    dragLocked: false, chunkIn: new Map(), chunkSeq: 0,
+    dragLocked: false, dragPending: false, chunkIn: new Map(), chunkSeq: 0,
   };
 
   function normalizePairing(room, token) {
@@ -319,7 +319,9 @@
       if (state.conn !== conn) return;
       state.authed = false;
       rejectPending('连接断开');
+      state.dragPending = false;
       resetDragUI();
+      resetKeyboardMods();
       state.conn = null;
       if (state.serverClose && state.serverClose.code === 1008) state.stoppedReconnect = true;
       if (state.stoppedReconnect) {
@@ -552,7 +554,9 @@
   }
   function releaseHeldButtons() {
     stopAllRepeats();
-    if (state.dragLocked) {
+    resetKeyboardMods();
+    if (state.dragLocked || state.dragPending) {
+      state.dragPending = false;
       fire('mouse.up', { button: 'left' });
       resetDragUI();
     }
@@ -584,15 +588,27 @@
   async function toggleDrag() {
     const btn = $('btn-drag');
     if (!state.dragLocked) {
+      if (state.dragPending) return;
+      state.dragPending = true;
       try {
         await req('mouse.down', { button: 'left' });
+        if (!state.dragPending || !state.authed) {
+          fire('mouse.up', { button: 'left' });
+          resetDragUI();
+          return;
+        }
+        state.dragPending = false;
         state.dragLocked = true;
         pad.classList.add('dragging');
         btn.classList.add('drag-on');
         btn.textContent = '拖动锁定：开';
         toast('拖动已锁定（左键按住）');
-      } catch (err) { toast(err.message, true); }
+      } catch (err) {
+        state.dragPending = false;
+        toast(err.message, true);
+      }
     } else {
+      state.dragPending = false;
       try { await req('mouse.up', { button: 'left' }); } catch {}
       resetDragUI();
       toast('拖动已解锁');
@@ -720,6 +736,14 @@
     renderModStrip();
   }
 
+  function resetKeyboardMods() {
+    clearStickyMods();
+    if (shiftOn) {
+      shiftOn = false;
+      renderKeyboard();
+    }
+  }
+
   async function pasteChar(ch) {
     try { await req('keyboard.paste', { text: ch }, { timeout: 5000 }); }
     catch (err) { toast(err.message, true); }
@@ -736,7 +760,7 @@
   }
 
   function tapChar(ch) {
-    if (ch.length === 1 && ch.codePointAt(0) > 127) { pasteChar(ch); return; }
+    if (ch.length === 1 && ch.codePointAt(0) > 127) { resetKeyboardMods(); pasteChar(ch); return; }
     if (stickyMods.size) {
       const keys = [...stickyMods, ch];
       stickyMods.clear(); renderModStrip();
@@ -1111,15 +1135,22 @@
     if (!window.DeviceMotionEvent) return { ok: false, why: '此浏览器不支持 DeviceMotion 传感器' };
     const withTimeout = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r('timeout'), 1500))]);
     try {
+      // iOS 要求权限请求发生在用户手势的瞬态激活内：两个 requestPermission
+      // 必须在同一个同步 tick 内一起发起，不能先 await 完一个再请求另一个。
+      const asks = [];
       if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
-        const r = await withTimeout(window.DeviceMotionEvent.requestPermission());
-        if (r !== 'granted') return { ok: false, why: '运动传感器权限被拒绝' };
+        asks.push(withTimeout(window.DeviceMotionEvent.requestPermission()).then((r) => ['运动传感器', r]));
       }
       if (window.DeviceOrientationEvent && typeof window.DeviceOrientationEvent.requestPermission === 'function') {
-        const r = await withTimeout(window.DeviceOrientationEvent.requestPermission());
-        if (r !== 'granted') return { ok: false, why: '姿态传感器权限被拒绝' };
+        asks.push(withTimeout(window.DeviceOrientationEvent.requestPermission()).then((r) => ['姿态传感器', r]));
       }
-      return { ok: true };
+      let orientationGranted = true;
+      for (const [label, r] of await Promise.all(asks)) {
+        if (r === 'granted') continue;
+        if (label === '姿态传感器') { orientationGranted = false; continue; }
+        return { ok: false, why: `${label}权限被拒绝` };
+      }
+      return { ok: true, orientationGranted };
     } catch (err) {
       return { ok: false, why: '传感器权限请求失败: ' + (err && err.message || err) };
     }
@@ -1153,7 +1184,9 @@
     window.addEventListener('deviceorientation', AIR.orientationHandler, true);
     window.addEventListener('deviceorientationabsolute', AIR.absoluteOrientationHandler, true);
     $('btn-air-calibrate').disabled = false;
-    $('airStatus').textContent = '已开启，等待传感器数据…';
+    $('airStatus').textContent = perm.orientationGranted === false
+      ? '已开启（姿态权限未授予，使用加速度计回退），等待传感器数据…'
+      : '已开启，等待传感器数据…';
     if (!window.isSecureContext) {
       $('airStatus').textContent = '已开启，等待传感器数据…（非 HTTPS：部分浏览器可能禁传感器）';
     }
@@ -1214,6 +1247,9 @@
       const name = tab.dataset.tab;
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+      if (name !== 'keys') {
+        resetKeyboardMods();
+      }
       if (name !== 'text') {
         try { textInput.blur(); } catch {}
       }
@@ -1247,6 +1283,7 @@
       state, req, fire, connect, peerSend, feedChunk,
       handleFrame,
       clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
+      clearStickyMods, resetKeyboardMods, releaseHeldButtons,
       air: AIR,
       airAngles, onDeviceMotion, onDeviceOrientation,
       quatFromDeviceEuler, quatFromAccel,

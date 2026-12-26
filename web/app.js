@@ -40,6 +40,21 @@
     el.classList.remove('hidden');
   }
 
+  // 手机软键盘弹出时 visualViewport 会变矮（iOS 尤甚）；同步成 --app-h 让整个
+  // pad 布局缩进键盘上方，而不是让键盘盖住底部按钮半行。
+  function syncViewportHeight() {
+    const vv = window.visualViewport;
+    const h = (vv && vv.height) || window.innerHeight || 0;
+    const root = document.documentElement;
+    if (!h || !root || !root.style) return;
+    root.style.setProperty('--app-h', Math.round(h) + 'px');
+  }
+  syncViewportHeight();
+  window.addEventListener('resize', syncViewportHeight);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewportHeight);
+  }
+
   // ---------------- protocol / transport (PeerJS DataChannel, no local server) ----------------
   const state = {
     room: '', authed: false, peer: null, conn: null, seq: 0, pending: new Map(),
@@ -860,13 +875,13 @@
   const keyboardEl = $('keyboard');
   let symLayer = false;
   let shiftOn = false;
-  const stickyMods = new Set(); // ctrl / alt / cmd
+  const stickyMods = new Set(); // ctrl / alt / cmd / shift
 
   const MOD_KEYS = [
     { token: 'ctrl', label: 'Ctrl', mod: 'ctrl' },
     { token: 'alt', label: 'Alt', mod: 'alt' },
     { token: 'cmd', label: 'Win', mod: 'cmd' },
-    { token: 'ime', label: '中/英', key: 'shift' },
+    { token: 'shift', label: 'Shift', mod: 'shift' },
     { token: 'tab', label: 'Tab', key: 'tab' },
     { token: 'backspace', label: '⌫', key: 'backspace' },
     { token: 'enter', label: 'Enter', key: 'enter' },
@@ -888,10 +903,12 @@
     ['@shift', 'z', 'x', 'c', 'v', 'b', 'n', 'm', '@bksp'],
     ['@sym', '，', '@space', '。', '@enter'],
   ];
+  // Google 拼音/Gboard 符号页式排布：数字行，第二行以 @ 开头（普通符号键样式），
+  // 不把字面量 @ 误当成 @sym/@bksp 这类内部特殊 token。
   const LAYOUT_SYM = [
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-    ['-', '/', ':', ';', '(', ')', '¥', '&', '@', '"'],
-    ['.', ',', '?', '!', "'", '#', '%', '+', '=', '@bksp'],
+    ['@', '#', '$', '_', '&', '-', '+', '(', ')', '/'],
+    ['*', '"', "'", ':', ';', '!', '?', ',', '.', '@bksp'],
     ['@sym', '，', '@space', '。', '@enter'],
   ];
 
@@ -985,8 +1002,8 @@
   }
 
   function keyClass(token) {
-    if (token.startsWith('@') && token !== '@shift' && token !== '@enter') return 'key fn';
-    if (token === '@enter' || token === '@shift') return 'key wide';
+    if (token === '@shift' || token === '@enter') return 'key wide';
+    if (token === '@bksp' || token === '@sym') return 'key fn';
     if (token === '@space') return 'key space';
     if (token === '，' || token === '。') return 'key comma';
     return 'key';

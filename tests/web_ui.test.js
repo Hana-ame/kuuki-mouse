@@ -30,7 +30,7 @@ function check(name, got, want) {
 console.log('--- GitHub Pages 静态资源 ---');
 check('index.html 引用 style.css', /href="style\.css(\?[^"]*)?"/.test(html), true);
 check('index.html 引用 vendor/peerjs.min.js', html.includes('src="vendor/peerjs.min.js"'), true);
-check('index.html 引用 app.js', html.includes('src="app.js"'), true);
+check('index.html 引用 app.js', /src="app\.js(\?[^"]*)?"/.test(html), true);
 check('index.html 不再引用 /static/ 或 mqtt', html.includes('/static/') || html.includes('mqtt'), false);
 check('index.html 无第三方 CDN 回退', /unpkg|cdn\.|document\.write/.test(html), false);
 check('index.html 包含 CSP', html.includes('Content-Security-Policy') && html.includes("script-src 'self'"), true);
@@ -40,17 +40,24 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页布局：横向滚动功能键条置顶，主键盘紧随其下且按键固定高度不拉伸',
+check('键盘页布局：全部功能键多行平铺置顶、主键盘贴底且按键固定 46px 不拉伸',
     /#view-keys \{[^}]*overflow: hidden/.test(css)
-    && /\.mod-strip \{[^}]*display: flex/.test(css)
-    && /\.mod-strip \{[^}]*overflow-x: auto/.test(css)
-    && !/\.mod-strip \{[^}]*margin-top: auto/.test(css)
+    && /\.mod-strip \{[^}]*display: grid/.test(css)
+    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(6/.test(css)
+    && !/\.mod-strip \{[^}]*overflow-x: auto/.test(css)
+    && /\.kbd \{[^}]*margin-top: auto/.test(css)
     && /\.kbd \{[^}]*flex: 0 0 auto/.test(css)
     && /\.kbd-row \{[^}]*flex: 0 0 auto/.test(css)
     && /\.key \{[^}]*height: 46px/.test(css)
     && !/\.kbd-row \{[^}]*flex: 1 1 0/.test(css)
-    && !/\.key \{[^}]*height: auto/.test(css)
-    && !css.includes('margin-top: auto'), true);
+    && !/\.key \{[^}]*height: auto/.test(css), true);
+check('文本 tab：单行说明、单行四辅助按钮、输入框可收缩且页面可滚、--app-h 适配软键盘',
+    /\.text-head \{[^}]*white-space: nowrap/.test(css)
+    && /\.text-actions \{[^}]*grid-template-columns: 1\.45fr 1\.45fr \.65fr \.65fr/.test(css)
+    && /#textInput \{[^}]*min-height: 72px/.test(css)
+    && /#view-text \{[^}]*overflow-y: auto/.test(css)
+    && /#app \{[^}]*height: var\(--app-h, 100dvh\)/.test(css)
+    && src.includes("root.style.setProperty('--app-h'") && src.includes('visualViewport'), true);
 check('键盘页没有任何提示文字（Google 拼音布局等）', html.includes('kbdHint') || html.includes('Google 拼音式布局') || src.includes('Google 拼音式布局') || src.includes('kbdHint') || css.includes('.keyboard-hint'), false);
 
 // ---------------- PWA 安装条件（manifest + 192/512 PNG 图标 + service worker） ----------------
@@ -137,6 +144,7 @@ const views = TAB_NAMES.map((name, i) => {
     return v;
 });
 global.document = {
+    documentElement: { style: { props: {}, setProperty(k, v) { this.props[k] = v; } } },
     getElementById: (id) => (els[id] = els[id] || mkEl('div')),
     createElement: mkEl,
     querySelectorAll: (sel) => {
@@ -148,6 +156,13 @@ global.document = {
 };
 global.window = {
     listeners: {},
+    innerHeight: 844,
+    visualViewport: {
+        height: 500,
+        listeners: {},
+        addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+        emit(type, ev = {}) { for (const fn of [...(this.listeners[type] || [])]) fn(ev); },
+    },
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     removeEventListener(type, fn) {
         const a = this.listeners[type] || [];
@@ -205,6 +220,14 @@ global.Peer = FakePeer;
 eval(src);
 const t = global.window.__kuukiPad;
 const peer = FakePeer.last;
+
+console.log('--- 软键盘 visualViewport 高度适配 ---');
+check('启动时按 visualViewport 高度设置 --app-h', document.documentElement.style.props['--app-h'], '500px');
+window.visualViewport.height = 380;
+window.visualViewport.emit('resize', {});
+check('软键盘弹出 viewport 变矮时 --app-h 同步缩小', document.documentElement.style.props['--app-h'], '380px');
+window.visualViewport.height = 844;
+window.visualViewport.emit('resize', {});
 
 console.log('--- 配对解析 / 地址栏清理 / token 隔离 ---');
 check('boot 解析 room', t.state.room, 'ABCDE');
@@ -428,6 +451,13 @@ const altBtn = els.modStrip.children.find((b) => b.textContent === 'Alt');
 check('找到 Alt 粘滞键按钮', !!altBtn, true);
 const qKey = els.keyboard.children.flatMap((row) => row.children).find((b) => b.textContent === 'q');
 check('键盘渲染出 q 按键', !!qKey, true);
+const shiftBtn = els.modStrip.children.find((b) => b.textContent === 'Shift');
+check('功能键条有 Shift 且不再写成中/英', !!shiftBtn && !els.modStrip.children.some((b) => b.textContent.includes('中/英')), true);
+shiftBtn.emit('click', {});
+qKey.emit('click', {});
+const shiftFrame = modSent[modSent.length - 1];
+check('Shift 粘滞键 + q 发 keyboard.chord', [shiftFrame && shiftFrame.op, shiftFrame && shiftFrame.args], ['keyboard.chord', { keys: ['shift', 'q'], hold_ms: 35 }]);
+modSent.length = 0;
 qKey.emit('click', {});
 const keyClickFrame = modSent[modSent.length - 1];
 check('点击屏幕按键发送 keyboard.key', [keyClickFrame && keyClickFrame.op, keyClickFrame && keyClickFrame.args], ['keyboard.key', { key: 'q' }]);
@@ -435,6 +465,8 @@ const currentKbdButtons = () => els.keyboard.children.flatMap((row) => row.child
 modSent.length = 0;
 currentKbdButtons().find((b) => b.textContent === '?123').emit('click', {});
 check('?123 切到符号层并显示 @ 键', currentKbdButtons().some((b) => b.textContent === '@'), true);
+const symAt = els.keyboard.children[1].children[0];
+check('符号层 @ 位于第二行最左且使用普通按键样式', [symAt.textContent, symAt.className], ['@', 'key']);
 currentKbdButtons().find((b) => b.textContent === '1').emit('click', {});
 let symFrame = modSent[modSent.length - 1];
 check('符号层数字键直发 keyboard.key', [symFrame && symFrame.op, symFrame && symFrame.args], ['keyboard.key', { key: '1' }]);

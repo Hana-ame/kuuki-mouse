@@ -1,12 +1,12 @@
 /* kuuki-mouse pad PWA service worker: network-first, cache fallback only when offline. */
 'use strict';
 
-const CACHE_NAME = 'kuuki-pad-shell-v2';
+const CACHE_NAME = 'kuuki-pad-shell-v3';
 const SHELL = [
   './',
   './index.html',
-  './style.css?v=20261227b',
-  './app.js',
+  './style.css?v=20261227c',
+  './app.js?v=20261227c',
   './manifest.json',
   './vendor/peerjs.min.js',
   './icons/icon-192.png',

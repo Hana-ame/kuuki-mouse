@@ -459,7 +459,7 @@ const qKey = els.keyboard.children.flatMap((row) => row.children).find((b) => b.
 check('键盘渲染出 q 按键', !!qKey, true);
 const shiftBtn = els.modStrip.children.find((b) => b.textContent === 'Shift');
 check('功能键条有 Shift 且不再写成中/英', !!shiftBtn && !els.modStrip.children.some((b) => b.textContent.includes('中/英')), true);
-check('功能键区 18 个键填满 3×6 网格（含 Ins 完整编辑键）', [els.modStrip.children.length, els.modStrip.children.some((b) => b.textContent === 'Ins')], [18, true]);
+check('功能键区 18 个功能键全部平铺可见（含 Ins）', [els.modStrip.children.length, els.modStrip.children.some((b) => b.textContent === 'Ins')], [18, true]);
 shiftBtn.emit('click', {});
 qKey.emit('click', {});
 const shiftFrame = modSent[modSent.length - 1];

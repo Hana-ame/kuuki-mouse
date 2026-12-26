@@ -492,6 +492,18 @@
   let padSens = 1.3;
   const SCROLL_DEADZONE = 14;
   const SCROLL_STEP = 12;
+  const SCROLL_AXIS_LOCK_RATIO = 1.5;
+  const SCROLL_INERTIA_MIN_SPEED = 0.25; // px/ms
+  const SCROLL_INERTIA_STOP_SPEED = 0.05;
+  const SCROLL_INERTIA_DECAY = 0.92; // per 16ms
+  const SCROLL_INERTIA_MAX_MS = 640;
+  const PINCH_DEADZONE_PX = 10;
+  const PINCH_DEADZONE_RATIO = 0.08;
+  const PINCH_LOG_STEP = 0.12;
+  const PAD_ACCEL_MIN = 0.8;
+  const PAD_ACCEL_MAX = 1.45;
+  const PAD_ACCEL_SLOW_SPEED = 0.04; // px/ms, below this fully precision gain
+  const PAD_ACCEL_FAST_SPEED = 0.8;
   const TAP_MAX_MS = 220;
   const TAP_MOVE_PX = 8;
   const TAP_DRAG_WINDOW_MS = 200;
@@ -501,6 +513,103 @@
 
   let pendingTap = null; // { x, y, tUp, timer } — first tap waiting to see if it is tap-then-drag
   let tapDragHoldTimer = null;
+  let scrollInertia = null;
+  let pinchCtrlDown = false;
+
+  function stopScrollInertia() {
+    if (!scrollInertia) return;
+    clearTimeout(scrollInertia.timer);
+    scrollInertia = null;
+  }
+
+  function startScrollInertia(g) {
+    stopScrollInertia();
+    const now = performance.now();
+    if (!g || g.scrollMode !== 'scroll' || !g.scrollArmed) return;
+    // Synchronous/very short flicks are treated as direct scroll only; avoids
+    // synthetic test events (same timestamp) and accidental micro-flicks.
+    if (now - g.t0 < 80) return;
+    const samples = (g.scrollSamples || []).filter((s) => now - s.t <= 90);
+    if (samples.length < 2) return;
+    const first = samples[0], last = samples[samples.length - 1];
+    const span = last.t - first.t;
+    if (span < 30) return;
+    let vx = (last.x - first.x) / span;
+    let vy = (last.y - first.y) / span;
+    if (g.scrollAxis === 'x') vy = 0;
+    else if (g.scrollAxis === 'y') vx = 0;
+    if (Math.hypot(vx, vy) < SCROLL_INERTIA_MIN_SPEED) return;
+    const info = {
+      vx, vy, accX: 0, accY: 0, axis: g.scrollAxis,
+      lastT: now, startT: now, timer: null,
+    };
+    scrollInertia = info;
+    const tick = () => {
+      if (scrollInertia !== info) return;
+      const t = performance.now();
+      const dt = Math.min(32, Math.max(1, t - info.lastT));
+      info.lastT = t;
+      info.accX += info.vx * dt;
+      info.accY += info.vy * dt;
+      let sx = Math.trunc(info.accX / SCROLL_STEP);
+      let sy = Math.trunc(info.accY / SCROLL_STEP);
+      if (info.axis === 'x') sy = 0;
+      else if (info.axis === 'y') sx = 0;
+      if (sx || sy) {
+        info.accX -= sx * SCROLL_STEP;
+        info.accY -= sy * SCROLL_STEP;
+        fire('mouse.scroll', { dx: sx, dy: sy });
+      }
+      const decay = Math.pow(SCROLL_INERTIA_DECAY, dt / 16);
+      info.vx *= decay; info.vy *= decay;
+      if (t - info.startT >= SCROLL_INERTIA_MAX_MS
+          || Math.hypot(info.vx, info.vy) < SCROLL_INERTIA_STOP_SPEED) {
+        scrollInertia = null;
+        return;
+      }
+      info.timer = setTimeout(tick, 16);
+    };
+    info.timer = setTimeout(tick, 16);
+  }
+
+  function startPinch() {
+    if (pinchCtrlDown) return;
+    if (fire('keyboard.key', { key: 'ctrl', action: 'press' })) pinchCtrlDown = true;
+  }
+
+  function stopPinch() {
+    if (!pinchCtrlDown) return;
+    pinchCtrlDown = false;
+    fire('keyboard.key', { key: 'ctrl', action: 'release' });
+  }
+
+  function resetPairState(g) {
+    if (!g) return;
+    if (g.scrollMode === 'pinch') stopPinch();
+    g.pairAvg = null;
+    g.scrollStartAvg = null;
+    g.scrollArmed = false;
+    g.scrollMode = null;
+    g.scrollAxis = null;
+    g.scrollAccX = 0;
+    g.scrollAccY = 0;
+    g.scrollSamples = [];
+    g.pinchStartDist = null;
+    g.pinchPrevDist = null;
+    g.pinchAccum = 0;
+  }
+
+  function padAccelGain(g, dx, dy, now) {
+    if (!g) return 1;
+    const dt = Math.min(250, Math.max(8, now - (g.lastMoveT || now)));
+    g.lastMoveT = now;
+    const speed = Math.hypot(dx, dy) / dt;
+    const span = PAD_ACCEL_FAST_SPEED - PAD_ACCEL_SLOW_SPEED;
+    const t = Math.min(1, Math.max(0, (speed - PAD_ACCEL_SLOW_SPEED) / span));
+    const target = PAD_ACCEL_MIN + (PAD_ACCEL_MAX - PAD_ACCEL_MIN) * t;
+    g.accelSpeed = g.accelSpeed ? (g.accelSpeed * 0.7 + target * 0.3) : target;
+    return g.accelSpeed;
+  }
 
   function syncPadDragClasses() {
     pad.classList.toggle('dragging', !!state.dragLocked);
@@ -578,11 +687,13 @@
 
   function onPadDown(e) {
     e.preventDefault();
+    stopScrollInertia();
     if (!padRect) readPadRect();
     try { pad.setPointerCapture(e.pointerId); } catch {}
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY });
     const now = performance.now();
     if (pointers.size === 1) {
+      stopPinch();
       let tapDrag = null;
       if (pendingTap) {
         const dt = now - pendingTap.tUp;
@@ -599,8 +710,11 @@
       }
       gesture = {
         startX: e.clientX, startY: e.clientY, t0: now,
+        lastMoveT: now, accelSpeed: 0,
         moved: false, maxPointers: 1, scrollAccX: 0, scrollAccY: 0, pairAvg: null,
-        scrollStartAvg: null, scrollArmed: false,
+        scrollStartAvg: null, scrollArmed: false, scrollMode: null, scrollAxis: null,
+        scrollSamples: [], suppressSingle: false, inertia: null,
+        pinchStartDist: null, pinchPrevDist: null, pinchAccum: 0,
         tapDrag,
       };
       if (tapDrag === 'armed') {
@@ -624,11 +738,7 @@
         gesture.tapDrag = null;
       }
       gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
-      gesture.pairAvg = null;
-      gesture.scrollStartAvg = null;
-      gesture.scrollArmed = false;
-      gesture.scrollAccX = 0;
-      gesture.scrollAccY = 0;
+      resetPairState(gesture);
     }
   }
 
@@ -637,10 +747,13 @@
     if (!p) return;
     e.preventDefault();
     if (!padRect) readPadRect();
+    const now = performance.now();
     const nowX = e.clientX, nowY = e.clientY;
     if (pointers.size === 1) {
       const dx = nowX - p.lastX, dy = nowY - p.lastY;
       p.x = p.lastX = nowX; p.y = p.lastY = nowY;
+      // 双指手势抬起一根手指后，剩余手指不再移动光标（避免收尾滑一下）。
+      if (gesture && gesture.suppressSingle) return;
       if (gesture && gesture.tapDrag === 'armed') {
         const dist = Math.hypot(nowX - gesture.startX, nowY - gesture.startY);
         if (dist < TAP_DRAG_START_PX) return; // wait before issuing down/moves so drag starts at the tap point
@@ -660,43 +773,79 @@
         const w = padRect.width || 320, h = padRect.height || 320;
         const scaleX = (state.screen.width / w) * padSens;
         const scaleY = (state.screen.height / h) * padSens;
-        queueMove(dx * scaleX, dy * scaleY);
+        const gain = padAccelGain(gesture, dx, dy, now);
+        queueMove(dx * scaleX * gain, dy * scaleY * gain);
       }
     } else if (pointers.size >= 2) {
       p.x = nowX; p.y = nowY; p.lastX = nowX; p.lastY = nowY;
       if (!gesture) return;
       if (pointers.size !== 2) {
-        // 三指及以上不触发滚轮，避免手掌/第三指误触。
-        gesture.pairAvg = null;
-        gesture.scrollStartAvg = null;
-        gesture.scrollArmed = false;
-        gesture.scrollAccX = 0;
-        gesture.scrollAccY = 0;
+        // 三指及以上不触发滚轮/缩放，避免手掌/第三指误触。
+        resetPairState(gesture);
         return;
       }
       let sumX = 0, sumY = 0, n = 0;
-      for (const q of pointers.values()) { sumX += q.x; sumY += q.y; n += 1; }
+      const pts = [];
+      for (const q of pointers.values()) {
+        sumX += q.x; sumY += q.y; n += 1; pts.push(q);
+      }
       const avg = { x: sumX / n, y: sumY / n };
-      if (!gesture.scrollArmed) {
+      const dist = pts.length >= 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0;
+      if (!gesture.scrollMode) {
         if (!gesture.scrollStartAvg) {
           gesture.scrollStartAvg = avg;
           gesture.pairAvg = avg;
+          gesture.pinchStartDist = dist;
+          gesture.pinchPrevDist = dist;
           return;
         }
-        const dist = Math.hypot(avg.x - gesture.scrollStartAvg.x, avg.y - gesture.scrollStartAvg.y);
-        if (dist < SCROLL_DEADZONE) {
-          if (dist > TAP_MOVE_PX) gesture.moved = true;
+        const avgDist = Math.hypot(avg.x - gesture.scrollStartAvg.x, avg.y - gesture.scrollStartAvg.y);
+        if (avgDist >= SCROLL_DEADZONE) {
+          // 超过启动死区才进入滚轮，并从当前点重新累计，避免刚越线就跳一格。
+          gesture.scrollMode = 'scroll';
+          gesture.scrollArmed = true;
+          gesture.moved = true;
+          const adx = Math.abs(avg.x - gesture.scrollStartAvg.x);
+          const ady = Math.abs(avg.y - gesture.scrollStartAvg.y);
+          if (adx > ady * SCROLL_AXIS_LOCK_RATIO) gesture.scrollAxis = 'x';
+          else if (ady > adx * SCROLL_AXIS_LOCK_RATIO) gesture.scrollAxis = 'y';
           gesture.pairAvg = avg;
+          gesture.scrollSamples = [{ t: now, x: avg.x, y: avg.y }];
           return;
         }
-        // 超过启动死区才进入滚轮，并从当前点重新累计，避免刚越线就跳一格。
-        gesture.scrollArmed = true;
-        gesture.moved = true;
+        const pinchChangedPx = Math.abs(dist - gesture.pinchStartDist);
+        const pinchRatio = gesture.pinchStartDist > 0 ? dist / gesture.pinchStartDist : 1;
+        if (pinchChangedPx >= PINCH_DEADZONE_PX && Math.abs(pinchRatio - 1) >= PINCH_DEADZONE_RATIO) {
+          gesture.scrollMode = 'pinch';
+          gesture.moved = true;
+          gesture.pinchPrevDist = dist;
+          gesture.pinchAccum = 0;
+          startPinch();
+          return;
+        }
+        if (avgDist > TAP_MOVE_PX) gesture.moved = true;
+        gesture.pairAvg = avg;
+        return;
+      }
+      if (gesture.scrollMode === 'pinch') {
+        if (dist > 0 && gesture.pinchPrevDist > 0) {
+          gesture.pinchAccum += Math.log(dist / gesture.pinchPrevDist) / PINCH_LOG_STEP;
+          gesture.pinchPrevDist = dist;
+          const steps = Math.trunc(gesture.pinchAccum);
+          if (steps) {
+            gesture.pinchAccum -= steps;
+            fire('mouse.scroll', { dy: steps });
+          }
+        }
         gesture.pairAvg = avg;
         return;
       }
       if (gesture.pairAvg) {
-        const ddx = avg.x - gesture.pairAvg.x, ddy = avg.y - gesture.pairAvg.y;
+        let ddx = avg.x - gesture.pairAvg.x, ddy = avg.y - gesture.pairAvg.y;
+        if (gesture.scrollAxis === 'x') ddy = 0;
+        else if (gesture.scrollAxis === 'y') ddx = 0;
+        gesture.scrollSamples.push({ t: now, x: avg.x, y: avg.y });
+        if (gesture.scrollSamples.length > 16) gesture.scrollSamples.shift();
         gesture.scrollAccX += ddx; gesture.scrollAccY += ddy;
         const sx = Math.trunc(gesture.scrollAccX / SCROLL_STEP);
         const sy = Math.trunc(gesture.scrollAccY / SCROLL_STEP);
@@ -726,23 +875,24 @@
         // 重新以剩余手指为单指起点，避免两根手指的间距被误当成位移。
         gesture.startX = rem.x;
         gesture.startY = rem.y;
-        gesture.pairAvg = null;
-        gesture.scrollStartAvg = null;
-        gesture.scrollArmed = false;
-        gesture.scrollAccX = 0;
-        gesture.scrollAccY = 0;
+        if (gesture.scrollMode === 'scroll') {
+          // 记住滚动速度采样，等最后一根手指抬起时再启动惯性。
+          gesture.inertia = {
+            scrollMode: 'scroll', scrollArmed: true, scrollAxis: gesture.scrollAxis,
+            scrollSamples: gesture.scrollSamples.slice(), t0: gesture.t0,
+          };
+        }
+        gesture.suppressSingle = true;
+        resetPairState(gesture);
       }
     } else if (pointers.size === 2 && gesture) {
       // 3 -> 2 fingers: rebaseline the remaining pair so it cannot inherit an old scroll vector.
-      gesture.pairAvg = null;
-      gesture.scrollStartAvg = null;
-      gesture.scrollArmed = false;
-      gesture.scrollAccX = 0;
-      gesture.scrollAccY = 0;
+      resetPairState(gesture);
     }
     if (pointers.size === 0) {
       pad.classList.remove('active');
       clearTapDragHoldTimer();
+      stopPinch();
       const g = gesture;
       gesture = null;
       if (state.tapDragging) {
@@ -750,6 +900,8 @@
         return;
       }
       if (isCancel || !g) return;
+      if (g.scrollMode === 'scroll') startScrollInertia(g);
+      else if (g.inertia) startScrollInertia(g.inertia);
       if (g.tapDrag === 'armed') {
         // Second tap released without moving or holding long enough: native double-click.
         if (state.dragLocked || state.dragPending) return;
@@ -790,6 +942,8 @@
     cancelPendingTap();
     endTapDrag(false);
     clearTapDragHoldTimer();
+    stopScrollInertia();
+    stopPinch();
     pointers.clear();
     gesture = null;
     pendingMoveX = 0; pendingMoveY = 0;
@@ -839,6 +993,7 @@
 
   async function toggleDrag() {
     cancelPendingTap();
+    stopScrollInertia();
     if (state.tapDragging) endTapDrag(false);
     const btn = $('btn-drag');
     if (!state.dragLocked) {
@@ -871,6 +1026,7 @@
 
   function clickButton(button) {
     cancelPendingTap();
+    stopScrollInertia();
     if (state.tapDragging) endTapDrag(false);
     req('mouse.click', { button }).catch((err) => toast(err.message, true));
     buzz(8);

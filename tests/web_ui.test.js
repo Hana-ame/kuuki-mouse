@@ -483,6 +483,44 @@ padEl.emit('pointerdown', padEv(140, 100, 35));
 padEl.emit('pointerup', padEv(100, 100, 34));
 padEl.emit('pointerup', padEv(140, 100, 35));
 check('双指原位轻点发右键', padClicks(), [{ button: 'right' }]);
+// 7) 双指滚动轴锁：主方向锁定后副轴抖动不滚
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(100, 100, 41));
+padEl.emit('pointerdown', padEv(140, 100, 42));
+padEl.emit('pointermove', padEv(100, 100, 41)); // 建立双指基线
+padEl.emit('pointermove', padEv(101, 108, 41));
+padEl.emit('pointermove', padEv(141, 108, 42));
+padEl.emit('pointermove', padEv(102, 116, 41));
+padEl.emit('pointermove', padEv(142, 116, 42)); // 越过死区，垂直轴锁定
+padEl.emit('pointermove', padEv(112, 122, 41));
+padEl.emit('pointermove', padEv(152, 134, 42)); // 副轴明显抖动也不横向滚
+const padScrollDxSum = () => padSent.filter((m) => m.op === 'mouse.scroll').reduce((sum, m) => sum + (m.args.dx || 0), 0);
+check('双指滚动轴锁：锁定垂直后忽略副轴抖动', [padScrollDxSum(), padScrollSum()], [0, 1]);
+padEl.emit('pointerup', padEv(112, 122, 41));
+padEl.emit('pointerup', padEv(152, 128, 42));
+// 8) 双指捏合缩放：Ctrl 按下 -> 滚轮缩放 -> 抬起释放 Ctrl
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(140, 150, 43));
+padEl.emit('pointerdown', padEv(180, 150, 44));
+padEl.emit('pointermove', padEv(140, 150, 43)); // 基线间距 40px
+padEl.emit('pointermove', padEv(128, 150, 43)); // 间距 52px，进入捏合
+const keyOps = () => padSent.filter((m) => m.op === 'keyboard.key').map((m) => m.args);
+check('双指张开启动捏合发送 Ctrl 按下', keyOps(), [{ key: 'ctrl', action: 'press' }]);
+padEl.emit('pointermove', padEv(108, 150, 43)); // 间距 72px -> 放大 2 格
+check('双指张开通过 Ctrl+滚轮放大', padScrollSum(), 2);
+padEl.emit('pointerup', padEv(108, 150, 43));
+check('捏合一指抬起立刻释放 Ctrl', keyOps(), [{ key: 'ctrl', action: 'press' }, { key: 'ctrl', action: 'release' }]);
+padEl.emit('pointerup', padEv(180, 150, 44));
+check('捏合结束不误发右键', padClicks(), []);
+// 9) 捏合 pointercancel 也必须释放 Ctrl
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(140, 150, 45));
+padEl.emit('pointerdown', padEv(180, 150, 46));
+padEl.emit('pointermove', padEv(140, 150, 45));
+padEl.emit('pointermove', padEv(126, 150, 45)); // 进入捏合
+padEl.emit('pointercancel', Object.assign(padEv(126, 150, 45), { type: 'pointercancel' }));
+check('捏合 pointercancel 也释放 Ctrl', keyOps(), [{ key: 'ctrl', action: 'press' }, { key: 'ctrl', action: 'release' }]);
+padEl.emit('pointerup', padEv(180, 150, 46));
 
 console.log('--- 修饰键 stickyMods 生命周期与拖拽竞态防卡键 ---');
 const modSent = [];
@@ -728,6 +766,58 @@ dragPromise.then(async () => {
         [tapSent.filter((m) => m.op === 'mouse.up').length, t.state.tapDragging], [1, false]);
     tabs.find((tab) => tab.dataset.tab === 'mouse').emit('click', {});
     t.cancelPadGesture();
+
+    console.log('--- 触摸板速度自适应加速度 ---');
+    const accelSent = [];
+    t.state.conn = { open: true, send: (m) => accelSent.push(m) };
+    t.state.authed = true;
+    const moveAbsSum = (arr) => arr.filter((m) => m.op === 'mouse.move_rel')
+        .reduce((s, m) => s + Math.abs(m.args.dx || 0), 0);
+    // 慢速：5 次 2px，每次间隔 30ms，总位移 10px
+    accelSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 201));
+    for (let i = 1; i <= 5; i++) {
+        await sleep(30);
+        padEl.emit('pointermove', padMoveEv(100 + i * 2, 100, 201));
+    }
+    await sleep(50);
+    padEl.emit('pointerup', padUpEv(110, 100, 201));
+    const slowSum = moveAbsSum(accelSent);
+    // 快速：一次 10px 位移，间隔 1ms，总位移同样 10px
+    accelSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 202));
+    await sleep(1);
+    padEl.emit('pointermove', padMoveEv(110, 100, 202));
+    await sleep(50);
+    padEl.emit('pointerup', padUpEv(110, 100, 202));
+    const fastSum = moveAbsSum(accelSent);
+    check('同等 10px 位移：快速移动比慢速更远（速度自适应增益）', fastSum > slowSum * 1.4, true);
+
+    console.log('--- 触摸板双指滚动惯性与清理 ---');
+    const inertSent = [];
+    t.state.conn = { open: true, send: (m) => inertSent.push(m) };
+    t.cancelPadGesture();
+    const inertScroll = () => inertSent.filter((m) => m.op === 'mouse.scroll')
+        .reduce((s, m) => s + (m.args.dy || 0), 0);
+    padEl.emit('pointerdown', padDownEv(100, 100, 211));
+    padEl.emit('pointerdown', padDownEv(140, 100, 212));
+    let py = 100;
+    for (let i = 0; i < 12; i++) {
+        await sleep(16);
+        py += 9;
+        padEl.emit('pointermove', padMoveEv(100, py, 211));
+        padEl.emit('pointermove', padMoveEv(140, py, 212));
+    }
+    padEl.emit('pointerup', padUpEv(100, py, 211));
+    padEl.emit('pointerup', padUpEv(140, py, 212));
+    const atRelease = inertScroll();
+    await sleep(140);
+    const afterInertia = inertScroll();
+    check('快速双指滚动松手后惯性续滚', afterInertia > atRelease, true);
+    t.cancelPadGesture();
+    const stoppedAt = inertScroll();
+    await sleep(100);
+    check('取消/新触摸立即停止惯性滚动', inertScroll(), stoppedAt);
 
     console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
     process.exit(fail ? 1 : 0);

@@ -78,7 +78,7 @@ function mkEl(tag) {
     const cls = new Set();
     const el = {
         tagName: tag, children: [], dataset: {}, style: {}, value: '', textContent: '', innerHTML: '',
-        checked: false, disabled: false,
+        checked: false, disabled: false, listeners: {},
         classList: {
             add: (...c) => c.forEach((x) => cls.add(x)),
             remove: (...c) => c.forEach((x) => cls.delete(x)),
@@ -86,10 +86,12 @@ function mkEl(tag) {
             contains: (c) => cls.has(c),
         },
         appendChild(c) { this.children.push(c); return c; },
-        addEventListener() {},
+        addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+        emit(type, ev = {}) { for (const fn of (this.listeners[type] || [])) fn(ev); },
         contains() { return false; },
         focus() {}, blur() {},
-        setPointerCapture() {}, releasePointerCapture() {},
+        setPointerCapture(id) { this.captured = id; },
+        releasePointerCapture(id) { this.released = id; },
         getBoundingClientRect() { return { width: 320, height: 320, left: 0, top: 0, right: 320, bottom: 320 }; },
     };
     Object.defineProperty(el, 'className', {
@@ -105,7 +107,15 @@ global.document = {
     activeElement: null,
 };
 global.window = {
-    addEventListener() {}, removeEventListener() {}, isSecureContext: true,
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) {
+        const a = this.listeners[type] || [];
+        const i = a.indexOf(fn);
+        if (i >= 0) a.splice(i, 1);
+    },
+    emit(type, ev = {}) { for (const fn of [...(this.listeners[type] || [])]) fn(ev); },
+    isSecureContext: true,
     DeviceMotionEvent: undefined, DeviceOrientationEvent: undefined,
 };
 const store = new Map();
@@ -220,6 +230,72 @@ for (const expected of ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', 'a', '
     }
 }
 check('主层键位数量', kbdButtons.length, 10 + 9 + 9 + 5);
+
+console.log('--- 空气鼠标：beatrift 姿态解算与方向 ---');
+const deg = Math.PI / 180;
+const approx = (a, b, eps = 1.5) => Math.abs(a - b) <= eps;
+check('quatFromAccel 不再 180° 翻转（平放朝上 z=+9.8 -> 单位四元数）', t.quatFromAccel({ x: 0, y: 0, z: 9.8 }).w > 0.9, true);
+const [azFlat, elFlat] = t.airAngles(t.quatFromDeviceEuler(0, 0, 0));
+check('平放长轴水平 el≈0 / az≈0', approx(azFlat, 0) && approx(elFlat, 0), true);
+const [, elTilt20] = t.airAngles(t.quatFromDeviceEuler(0, 20, 0));
+check('deviceorientation beta=20° -> 长轴仰角 +20°（上抬为正）', approx(elTilt20, 20), true);
+
+// 在隔离控制面中跑一次真实事件序列：先绝对姿态平放，再上抬 20°。
+Object.assign(t.air, {
+    enabled: true, inited: false, lastTs: 0, gyroLive: false, stillSince: null,
+    lastAz: null, lastEl: null, refAz: null, refEl: null,
+    deviceQ: null, deviceQAbs: false, lastSend: -1, sens: 1.0,
+    pos: { x: 960, y: 540 },
+});
+t.state.screen = { width: 1920, height: 1080 };
+t.state.authed = true;
+const airSent = [];
+t.state.conn = { open: true, send: (m) => airSent.push(m) };
+const motionAt = (betaDeg) => t.onDeviceMotion({
+    accelerationIncludingGravity: {
+        x: 0,
+        y: Math.sin(betaDeg * deg) * 9.8,
+        z: Math.cos(betaDeg * deg) * 9.8,
+    },
+    rotationRate: { alpha: 0, beta: 0, gamma: 0 },
+});
+t.onDeviceOrientation({ alpha: 0, beta: 0, gamma: 0, absolute: true }, true);
+motionAt(0);
+check('初始化使用绝对姿态源', [t.air.deviceQAbs, t.air.inited], [true, true]);
+t.air.lastSend = -1;
+t.onDeviceOrientation({ alpha: 0, beta: 20, gamma: 0, absolute: true }, true);
+motionAt(20);
+const upMove = airSent.filter((f) => f.k === 'req' && f.op === 'mouse.move_rel').pop();
+check('长轴上抬 -> 光标向上 (dy < 0)', !!upMove && upMove.args.dy < 0, true);
+check('上抬 20° 目标位移符合 1080px/60° 量程', upMove && upMove.args.dy, -360);
+
+// 有 deviceorientation 绝对姿态后，陀螺噪声不得再积分出漂移。
+const beforeDrift = airSent.length;
+t.air.lastSend = -1;
+motionAt(20);
+check('静止重复帧不漂移', airSent.length, beforeDrift);
+// 相对姿态事件不得覆盖绝对姿态。
+t.onDeviceOrientation({ alpha: 0, beta: 55, gamma: 0, absolute: false }, false);
+t.air.lastSend = -1;
+motionAt(20);
+check('绝对姿态不被相对事件覆盖', [t.air.deviceQAbs, approx(t.airAngles()[1], 20), airSent.length], [true, true, beforeDrift]);
+
+console.log('--- 滚轮按钮必须可靠 release ---');
+const wheelUp = els['btn-wheel-up'];
+t.state.authed = true;
+t.state.conn = { open: true, send() {} };
+wheelUp.emit('pointerdown', { pointerId: 11, pointerType: 'touch', button: 0, preventDefault() {} });
+check('滚轮按下：捕获指针 + pressed', [wheelUp.captured, wheelUp.classList.contains('pressed')], [11, true]);
+wheelUp.emit('pointerup', { pointerId: 11, preventDefault() {} });
+check('pointerup 后停止并取消 pressed', wheelUp.classList.contains('pressed'), false);
+wheelUp.emit('pointerdown', { pointerId: 12, pointerType: 'touch', button: 0, preventDefault() {} });
+global.window.emit('blur', {});
+check('window blur 强制停止滚轮（防卡死）', wheelUp.classList.contains('pressed'), false);
+const wheelDown = els['btn-wheel-down'];
+wheelDown.emit('pointerdown', { pointerId: 13, pointerType: 'touch', button: 0, preventDefault() {} });
+wheelDown.emit('lostpointercapture', { pointerId: 13 });
+check('lostpointercapture 也会停止滚轮', wheelDown.classList.contains('pressed'), false);
+t.air.enabled = false;
 
 console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
 process.exit(fail ? 1 : 0);

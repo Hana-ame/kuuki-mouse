@@ -1,6 +1,8 @@
 """Win32 mouse backend using pynput (kept out of core; imported only on Windows)."""
 from __future__ import annotations
 
+import time
+
 from pynput.mouse import Button, Controller
 
 
@@ -9,6 +11,13 @@ class PynputMouseBackend:
 
     def __init__(self) -> None:
         self._mouse = Controller()
+        # Clear any synthetic button that a previous crashed session left down
+        # (especially the middle/wheel button). Sending button-up is harmless.
+        for button in (Button.left, Button.middle, Button.right):
+            try:
+                self._mouse.release(button)
+            except Exception:
+                pass
 
     @staticmethod
     def _button(name: str) -> Button:
@@ -26,7 +35,13 @@ class PynputMouseBackend:
         self._mouse.position = (int(round(x + dx)), int(round(y + dy)))
 
     def click(self, button: str, count: int = 1) -> None:
-        self._mouse.click(self._button(button), count=max(1, int(count)))
+        b = self._button(button)
+        for _ in range(max(1, int(count))):
+            self._mouse.press(b)
+            try:
+                time.sleep(0.03)
+            finally:
+                self._mouse.release(b)
 
     def down(self, button: str) -> None:
         self._mouse.press(self._button(button))

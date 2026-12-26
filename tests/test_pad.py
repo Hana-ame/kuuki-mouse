@@ -420,7 +420,10 @@ def test_mouse_keyboard_clipboard_ops_over_peerjs_fake():
             assert h.mouse.calls[-1] == ("move_rel", 10.6, -5.2)
             assert r["position"] == {"x": 111, "y": 195}
             await c.request("mouse.click", {"button": "right", "count": 2})
-            assert h.mouse.calls[-1] == ("click", "right", 2)
+            assert h.mouse.calls[-4:] == [
+                ("down", "right"), ("up", "right"),
+                ("down", "right"), ("up", "right"),
+            ]
             await c.request("mouse.down", {"button": "left"})
             await c.request("mouse.up", {"button": "left"})
             await c.request("mouse.scroll", {"dx": 1, "dy": -2})

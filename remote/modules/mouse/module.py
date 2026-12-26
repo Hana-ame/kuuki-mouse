@@ -1,11 +1,13 @@
 """mouse.* ops: relative movement, clicks, buttons, wheel."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from remote.core import InputCoordinator, KuukiError, OpRegistry, OpSpec, Param
 
 _BUTTONS = ("left", "right", "middle")
+CLICK_HOLD_SECONDS = 0.03
 
 
 def register_mouse_ops(registry: OpRegistry, backend: Any, coordinator: InputCoordinator) -> None:
@@ -21,9 +23,21 @@ def register_mouse_ops(registry: OpRegistry, backend: Any, coordinator: InputCoo
 
     async def click(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         button = args.get("button", "left")
-        count = int(args.get("count", 1))
+        count = max(1, int(args.get("count", 1)))
         async with coordinator.locked():
-            backend.click(button, count)
+            for _ in range(count):
+                backend.down(button)
+                coordinator.note_mouse_down(session_id, button)
+                try:
+                    # A visible press window; release is guaranteed in finally so
+                    # a dropped connection / cancellation cannot leave the wheel
+                    # button (middle) stuck down on Windows.
+                    await asyncio.sleep(CLICK_HOLD_SECONDS)
+                finally:
+                    try:
+                        backend.up(button)
+                    finally:
+                        coordinator.note_mouse_up(session_id, button)
         return {"button": button, "count": count}
 
     async def down(args: dict[str, Any], session_id: str) -> dict[str, Any]:

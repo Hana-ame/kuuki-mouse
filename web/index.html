@@ -78,7 +78,7 @@
     <section id="view-air" class="view">
       <div class="air-head">
         <h3>空气鼠标 <span class="badge">可选</span></h3>
-        <p>默认关闭。开启后请求运动传感器权限，用陀螺仪 + 重力融合的姿态控制鼠标（和旧版空气鼠标同一套 Mahony 姿态算法）；不开启不影响触摸板。本页由 GitHub Pages 提供（HTTPS），支持传感器的手机浏览器可正常授权。</p>
+        <p>默认关闭。开启后请求运动 + 姿态传感器权限，优先用 deviceorientation 系统融合姿态直接解算（不积分、不漂移），没有姿态事件时回退到重力初始化 + Mahony 补偿滤波；不开启不影响触摸板。本页由 GitHub Pages 提供（HTTPS），支持传感器的手机浏览器可正常授权。</p>
       </div>
       <label class="switch-row">
         <span>启用空气鼠标</span>

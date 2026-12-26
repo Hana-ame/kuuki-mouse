@@ -200,6 +200,8 @@
   function cleanupTransport() {
     state.authed = false;
     state.chunkIn.clear();
+    stopAllRepeats();
+    if (state.dragLocked) resetDragUI(); // server releases session-held buttons on disconnect
     state.pending.forEach((item) => clearTimeout(item.timer));
     if (state.conn) {
       const conn = state.conn;
@@ -542,10 +544,26 @@
     pendingMoveX = 0; pendingMoveY = 0;
     pad.classList.remove('active');
   }
-  window.addEventListener('blur', cancelPadGesture);
+  const repeatStops = new Set();
+  function stopAllRepeats() {
+    for (const stop of Array.from(repeatStops)) {
+      try { stop(); } catch {}
+    }
+  }
+  function releaseHeldButtons() {
+    stopAllRepeats();
+    if (state.dragLocked) {
+      fire('mouse.up', { button: 'left' });
+      resetDragUI();
+    }
+  }
+  window.addEventListener('blur', () => { cancelPadGesture(); releaseHeldButtons(); });
+  window.addEventListener('pagehide', releaseHeldButtons);
+  window.addEventListener('pointerup', stopAllRepeats, true);
+  window.addEventListener('pointercancel', stopAllRepeats, true);
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) cancelPadGesture();
+      if (document.hidden) { cancelPadGesture(); releaseHeldButtons(); }
     });
   }
 
@@ -591,18 +609,36 @@
   $('btn-drag').addEventListener('click', toggleDrag);
 
   function bindRepeat(button, fn, initialDelay = 0) {
-    let timer = null, holdTimer = null;
-    const stop = () => { clearInterval(timer); clearTimeout(holdTimer); timer = holdTimer = null; };
+    let timer = null, holdTimer = null, maxTimer = null, activePointer = null;
+    const stop = () => {
+      clearInterval(timer); clearTimeout(holdTimer); clearTimeout(maxTimer);
+      timer = holdTimer = maxTimer = null;
+      button.classList.remove('pressed');
+      if (activePointer !== null) {
+        const id = activePointer;
+        activePointer = null;
+        try { button.releasePointerCapture(id); } catch {}
+      }
+      repeatStops.delete(stop);
+    };
     button.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      stop();
+      repeatStops.add(stop);
+      activePointer = e.pointerId;
+      try { button.setPointerCapture(e.pointerId); } catch {}
       button.classList.add('pressed');
-      const start = () => { timer = setInterval(fn, 85); };
-      fn();
-      if (initialDelay > 0) holdTimer = setTimeout(start, initialDelay);
-      else start();
+      // Hard safety cap: even if the browser never delivers pointerup/cancel,
+      // the wheel must never keep scrolling forever.
+      maxTimer = setTimeout(stop, 15000);
+      const tick = () => { fn(); };
+      tick();
+      if (initialDelay > 0) holdTimer = setTimeout(() => { holdTimer = null; timer = setInterval(tick, 85); }, initialDelay);
+      else timer = setInterval(tick, 85);
     });
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
-      button.addEventListener(ev, () => { stop(); button.classList.remove('pressed'); });
+    ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture', 'contextmenu'].forEach((ev) => {
+      button.addEventListener(ev, stop);
     });
     button.addEventListener('click', (e) => e.preventDefault());
   }
@@ -905,7 +941,10 @@
   function quatFromAccel(accel) {
     const n = Math.hypot(accel.x, accel.y, accel.z);
     if (n < 0.1) return { x: 0, y: 0, z: 0, w: 1 };
-    const u = { x: -accel.x / n, y: -accel.y / n, z: -accel.z / n };
+    // W3C: accelerationIncludingGravity points toward world "up" in the device
+    // frame (at rest, screen up -> +Z). Using -accel here initialized Mahony
+    // upside-down (gamma=180), which inverted up/down and caused drift.
+    const u = { x: accel.x / n, y: accel.y / n, z: accel.z / n };
     const e = eulerFromQuat(shortestArc(u, { x: 0, y: 0, z: 1 }));
     return quatFromDeviceEuler(0, e.beta, e.gamma);
   }
@@ -949,11 +988,13 @@
     lastAz: null, lastEl: null, refAz: null, refEl: null,
     pos: { x: 0, y: 0 }, lastSend: 0, sens: 1.0,
     lastReadout: 0, motionHandler: null,
+    orientationHandler: null, absoluteOrientationHandler: null,
+    deviceQ: null, deviceQAbs: false,
   };
   const AIR_JUMP_GUARD = 90, AIR_DEADZONE = 0.05, AIR_STILL_GYRO = 0.05, AIR_STILL_TIME = 0.10, AIR_GYRO_LIVE = 0.02;
 
-  function airAngles() {
-    const v = norm3(qRotate(AIR.mah.q, { x: 0, y: 1, z: 0 }));
+  function airAngles(q = (AIR.deviceQ || AIR.mah.q)) {
+    const v = norm3(qRotate(q, { x: 0, y: 1, z: 0 }));
     const el = Math.asin(clamp(v.z, -1, 1)) / DEG;
     const az = Math.atan2(v.x, v.y) / DEG;
     return [az, el];
@@ -963,9 +1004,43 @@
     const now = performance.now();
     if (now - AIR.lastReadout < 90) return;
     AIR.lastReadout = now;
+    const src = AIR.deviceQ
+      ? (AIR.deviceQAbs ? 'deviceorientation(abs)' : 'deviceorientation')
+      : 'mahony';
     $('airReadout').textContent =
       `accel: (${accel.x.toFixed(2)}, ${accel.y.toFixed(2)}, ${accel.z.toFixed(2)}) m/s²\n` +
-      `az: ${az.toFixed(1)}°  el: ${el.toFixed(1)}°  gyro: (${gyro.x.toFixed(2)}, ${gyro.y.toFixed(2)}, ${gyro.z.toFixed(2)}) rad/s`;
+      `az: ${az.toFixed(1)}°  el: ${el.toFixed(1)}°  src: ${src}\n` +
+      `gyro: (${gyro.x.toFixed(2)}, ${gyro.y.toFixed(2)}, ${gyro.z.toFixed(2)}) rad/s`;
+  }
+
+  // beatrift / sword 姿态来源：deviceorientation 的系统融合四元数直接作为姿态，
+  // 偏航全程锚定，不靠陀螺积分；没有 orientation 事件时才回退到 Mahony。
+  function onDeviceOrientation(e, fromAbsoluteEvent = false) {
+    if (!AIR.enabled || !e) return;
+    const a = e.alpha, b = e.beta, g = e.gamma;
+    if (a == null || b == null || g == null) return;
+    const isAbs = fromAbsoluteEvent || e.absolute === true;
+    if (fromAbsoluteEvent && e.absolute !== true) return;
+    if (AIR.deviceQAbs && !isAbs) return; // 已有绝对姿态后，不让相对姿态覆盖
+    const q = quatFromDeviceEuler(a, b, g);
+    const first = !AIR.deviceQ;
+    if (first && AIR.inited) {
+      // 从 Mahony 切到系统姿态时保持当前光标相对位置不跳变
+      const [oldAz, oldEl] = airAngles(AIR.mah.q);
+      const [newAz, newEl] = airAngles(q);
+      if (AIR.refAz != null) {
+        const dAz = wrapDeg(oldAz - AIR.refAz);
+        const dEl = oldEl - AIR.refEl;
+        AIR.refAz = wrapDeg(newAz - dAz);
+        AIR.refEl = newEl - dEl;
+      } else {
+        AIR.refAz = newAz; AIR.refEl = newEl;
+      }
+      AIR.lastAz = newAz; AIR.lastEl = newEl;
+    }
+    AIR.deviceQ = q;
+    AIR.deviceQAbs = isAbs;
+    AIR.mah.setOrientation(q);
   }
   function onDeviceMotion(e) {
     if (!AIR.enabled) return;
@@ -982,7 +1057,7 @@
     if (mag > AIR_GYRO_LIVE) AIR.gyroLive = true;
 
     if (!AIR.inited) {
-      AIR.mah.setOrientation(quatFromAccel(accel));
+      AIR.mah.setOrientation(AIR.deviceQ || quatFromAccel(accel));
       AIR.inited = true;
       const [az, el] = airAngles();
       AIR.lastAz = az; AIR.lastEl = el;
@@ -990,7 +1065,7 @@
       renderAirReadout(accel, az, el, gyro);
       return;
     }
-    AIR.mah.update(dt, gyro, accel);
+    if (!AIR.deviceQ) AIR.mah.update(dt, gyro, accel);
     const [az, el] = airAngles();
     AIR.lastAz = az; AIR.lastEl = el;
     renderAirReadout(accel, az, el, gyro);
@@ -1034,15 +1109,20 @@
 
   async function requestMotionPermission() {
     if (!window.DeviceMotionEvent) return { ok: false, why: '此浏览器不支持 DeviceMotion 传感器' };
-    if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
-      try {
-        const r = await window.DeviceMotionEvent.requestPermission();
+    const withTimeout = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r('timeout'), 1500))]);
+    try {
+      if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
+        const r = await withTimeout(window.DeviceMotionEvent.requestPermission());
         if (r !== 'granted') return { ok: false, why: '运动传感器权限被拒绝' };
-      } catch (err) {
-        return { ok: false, why: '运动传感器权限请求失败: ' + (err && err.message || err) };
       }
+      if (window.DeviceOrientationEvent && typeof window.DeviceOrientationEvent.requestPermission === 'function') {
+        const r = await withTimeout(window.DeviceOrientationEvent.requestPermission());
+        if (r !== 'granted') return { ok: false, why: '姿态传感器权限被拒绝' };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, why: '传感器权限请求失败: ' + (err && err.message || err) };
     }
-    return { ok: true };
   }
 
   async function startAir() {
@@ -1065,8 +1145,13 @@
     AIR.lastAz = null; AIR.lastEl = null; AIR.refAz = null; AIR.refEl = null;
     AIR.lastSend = 0;
     AIR.mah = new Mahony(0.5, 0.1);
+    AIR.deviceQ = null; AIR.deviceQAbs = false;
     AIR.motionHandler = (e) => onDeviceMotion(e);
+    AIR.orientationHandler = (e) => onDeviceOrientation(e, false);
+    AIR.absoluteOrientationHandler = (e) => onDeviceOrientation(e, true);
     window.addEventListener('devicemotion', AIR.motionHandler, true);
+    window.addEventListener('deviceorientation', AIR.orientationHandler, true);
+    window.addEventListener('deviceorientationabsolute', AIR.absoluteOrientationHandler, true);
     $('btn-air-calibrate').disabled = false;
     $('airStatus').textContent = '已开启，等待传感器数据…';
     if (!window.isSecureContext) {
@@ -1080,7 +1165,16 @@
       window.removeEventListener('devicemotion', AIR.motionHandler, true);
       AIR.motionHandler = null;
     }
+    if (AIR.orientationHandler) {
+      window.removeEventListener('deviceorientation', AIR.orientationHandler, true);
+      AIR.orientationHandler = null;
+    }
+    if (AIR.absoluteOrientationHandler) {
+      window.removeEventListener('deviceorientationabsolute', AIR.absoluteOrientationHandler, true);
+      AIR.absoluteOrientationHandler = null;
+    }
     AIR.inited = false;
+    AIR.deviceQ = null; AIR.deviceQAbs = false;
     $('btn-air-calibrate').disabled = true;
     $('airStatus').textContent = '未开启';
     $('airReadout').textContent = 'accel: -\norient: -';
@@ -1154,6 +1248,8 @@
       handleFrame,
       clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
       air: AIR,
+      airAngles, onDeviceMotion, onDeviceOrientation,
+      quatFromDeviceEuler, quatFromAccel,
     };
   }
 

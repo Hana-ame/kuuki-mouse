@@ -103,6 +103,7 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
   height: 48px; border-radius: 13px; border: 1px solid var(--line);
   background: var(--card2); color: var(--text); font-size: 14px; font-weight: 600;
   transition: transform .05s, background .1s;
+  touch-action: none; -webkit-touch-callout: none;
 }
 .btn-mouse:active, .btn-mouse.pressed { transform: scale(.97); background: #263b5c; }
 .btn-mouse.primary-l { background: rgba(34,211,238,.16); border-color: rgba(34,211,238,.45); color: #a5f3fc; }

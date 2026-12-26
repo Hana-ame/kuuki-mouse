@@ -685,6 +685,7 @@
         }
         const dist = Math.hypot(avg.x - gesture.scrollStartAvg.x, avg.y - gesture.scrollStartAvg.y);
         if (dist < SCROLL_DEADZONE) {
+          if (dist > TAP_MOVE_PX) gesture.moved = true;
           gesture.pairAvg = avg;
           return;
         }
@@ -722,6 +723,9 @@
       const rem = pointers.values().next().value;
       rem.lastX = rem.x; rem.lastY = rem.y;
       if (gesture) {
+        // 重新以剩余手指为单指起点，避免两根手指的间距被误当成位移。
+        gesture.startX = rem.x;
+        gesture.startY = rem.y;
         gesture.pairAvg = null;
         gesture.scrollStartAvg = null;
         gesture.scrollArmed = false;
@@ -759,10 +763,10 @@
           // While drag-lock is active a single tap releases the held left button.
           buzz(12);
           toggleDrag();
-        } else if (g.maxPointers >= 2) {
+        } else if (g.maxPointers === 2) {
           buzz(8);
           req('mouse.click', { button: 'right' }).catch((err) => toast(err.message, true));
-        } else if (!state.dragPending) {
+        } else if (g.maxPointers === 1 && !state.dragPending) {
           cancelPendingTap();
           const upX = typeof e.clientX === 'number' ? e.clientX : up.x;
           const upY = typeof e.clientY === 'number' ? e.clientY : up.y;

@@ -424,6 +424,7 @@ for (let i = 1; i <= 45; i++) {
 padEl.emit('pointerup', padEv(100, 113.5, 21));
 padEl.emit('pointerup', padEv(140, 113.5, 22));
 check('双指 13.5px 微漂移不触发滚轮', padScrollSum(), 0);
+check('双指 13.5px 微漂移松手不误发右键', padClicks(), []);
 // 2) 双指 30px 明确下滑：越过 14px 死区后再累计 12px，滚 1 格且不误发右键
 padSent.length = 0;
 padEl.emit('pointerdown', padEv(100, 100, 23));
@@ -466,6 +467,22 @@ padEl.emit('pointerup', padEv(100, 160, 27));
 padEl.emit('pointerup', padEv(140, 160, 28));
 padEl.emit('pointerup', padEv(180, 160, 29));
 check('三指滑动不触发滚轮', padScrollSum(), 0);
+// 5) 三指快速轻点不触发右键（只有恰好双指轻点才是右键）
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(100, 100, 31));
+padEl.emit('pointerdown', padEv(140, 100, 32));
+padEl.emit('pointerdown', padEv(180, 100, 33));
+padEl.emit('pointerup', padEv(100, 100, 31));
+padEl.emit('pointerup', padEv(140, 100, 32));
+padEl.emit('pointerup', padEv(180, 100, 33));
+check('三指快速轻点不误发右键', padClicks(), []);
+// 6) 双指原位轻点仍是右键
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(100, 100, 34));
+padEl.emit('pointerdown', padEv(140, 100, 35));
+padEl.emit('pointerup', padEv(100, 100, 34));
+padEl.emit('pointerup', padEv(140, 100, 35));
+check('双指原位轻点发右键', padClicks(), [{ button: 'right' }]);
 
 console.log('--- 修饰键 stickyMods 生命周期与拖拽竞态防卡键 ---');
 const modSent = [];

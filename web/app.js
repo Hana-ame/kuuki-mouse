@@ -429,6 +429,8 @@
   let gesture = null;
   let pendingMoveX = 0, pendingMoveY = 0, moveScheduled = false;
   let padSens = 1.3;
+  const SCROLL_DEADZONE = 14;
+  const SCROLL_STEP = 12;
 
   function readPadRect() { padRect = pad.getBoundingClientRect(); }
   window.addEventListener('resize', () => { readPadRect(); }, { passive: true });
@@ -454,13 +456,16 @@
       gesture = {
         startX: e.clientX, startY: e.clientY, t0: performance.now(),
         moved: false, maxPointers: 1, scrollAccX: 0, scrollAccY: 0, pairAvg: null,
+        scrollStartAvg: null, scrollArmed: false,
       };
       pad.classList.add('active');
-    } else {
-      if (gesture) {
-        gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
-        gesture.pairAvg = null;
-      }
+    } else if (gesture) {
+      gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
+      gesture.pairAvg = null;
+      gesture.scrollStartAvg = null;
+      gesture.scrollArmed = false;
+      gesture.scrollAccX = 0;
+      gesture.scrollAccY = 0;
     }
   }
 
@@ -486,18 +491,43 @@
     } else if (pointers.size >= 2) {
       p.x = nowX; p.y = nowY; p.lastX = nowX; p.lastY = nowY;
       if (!gesture) return;
+      if (pointers.size !== 2) {
+        // 三指及以上不触发滚轮，避免手掌/第三指误触。
+        gesture.pairAvg = null;
+        gesture.scrollStartAvg = null;
+        gesture.scrollArmed = false;
+        gesture.scrollAccX = 0;
+        gesture.scrollAccY = 0;
+        return;
+      }
       let sumX = 0, sumY = 0, n = 0;
       for (const q of pointers.values()) { sumX += q.x; sumY += q.y; n += 1; }
       const avg = { x: sumX / n, y: sumY / n };
+      if (!gesture.scrollArmed) {
+        if (!gesture.scrollStartAvg) {
+          gesture.scrollStartAvg = avg;
+          gesture.pairAvg = avg;
+          return;
+        }
+        const dist = Math.hypot(avg.x - gesture.scrollStartAvg.x, avg.y - gesture.scrollStartAvg.y);
+        if (dist < SCROLL_DEADZONE) {
+          gesture.pairAvg = avg;
+          return;
+        }
+        // 超过启动死区才进入滚轮，并从当前点重新累计，避免刚越线就跳一格。
+        gesture.scrollArmed = true;
+        gesture.moved = true;
+        gesture.pairAvg = avg;
+        return;
+      }
       if (gesture.pairAvg) {
         const ddx = avg.x - gesture.pairAvg.x, ddy = avg.y - gesture.pairAvg.y;
-        if (Math.abs(ddx) + Math.abs(ddy) > 0.4) gesture.moved = true;
         gesture.scrollAccX += ddx; gesture.scrollAccY += ddy;
-        const step = 12;
-        const sx = Math.trunc(gesture.scrollAccX / step);
-        const sy = Math.trunc(gesture.scrollAccY / step);
+        const sx = Math.trunc(gesture.scrollAccX / SCROLL_STEP);
+        const sy = Math.trunc(gesture.scrollAccY / SCROLL_STEP);
         if (sx || sy) {
-          gesture.scrollAccX -= sx * step; gesture.scrollAccY -= sy * step;
+          gesture.scrollAccX -= sx * SCROLL_STEP; gesture.scrollAccY -= sy * SCROLL_STEP;
+          gesture.moved = true;
           fire('mouse.scroll', { dx: sx, dy: sy });
         }
       }
@@ -515,7 +545,20 @@
       // still complete only if nothing moved, otherwise gesture.moved is set.
       const rem = pointers.values().next().value;
       rem.lastX = rem.x; rem.lastY = rem.y;
-      if (gesture) gesture.pairAvg = null;
+      if (gesture) {
+        gesture.pairAvg = null;
+        gesture.scrollStartAvg = null;
+        gesture.scrollArmed = false;
+        gesture.scrollAccX = 0;
+        gesture.scrollAccY = 0;
+      }
+    } else if (pointers.size === 2 && gesture) {
+      // 3 -> 2 fingers: rebaseline the remaining pair so it cannot inherit an old scroll vector.
+      gesture.pairAvg = null;
+      gesture.scrollStartAvg = null;
+      gesture.scrollArmed = false;
+      gesture.scrollAccX = 0;
+      gesture.scrollAccY = 0;
     }
     if (pointers.size === 0) {
       pad.classList.remove('active');
@@ -718,15 +761,6 @@
         b.addEventListener('click', () => sendKeyToken(item.key));
       }
       modStrip.appendChild(b);
-    }
-    const hint = $('kbdHint');
-    if (hint) {
-      if (stickyMods.size) {
-        const names = { ctrl: 'Ctrl', alt: 'Alt', cmd: 'Win' };
-        hint.innerHTML = `组合键待命：<b>${[...stickyMods].map((m) => names[m] || m).join(' + ')}</b> + 点击按键`;
-      } else {
-        hint.innerHTML = 'Google 拼音式布局 · 单键直发电脑<br>点 Ctrl / Alt / Win 再点键 = 组合键（如 Ctrl+C）';
-      }
     }
   }
 

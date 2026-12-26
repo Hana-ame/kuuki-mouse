@@ -518,6 +518,86 @@ def test_disconnect_releases_pressed_buttons_and_keys():
     run(go())
 
 
+def test_multiple_clients_connect_concurrently_and_disconnect_independently():
+    async def go():
+        h = await Harness().start()
+        try:
+            a = h.connect("phone-a")
+            b = h.connect("phone-b")
+            ra, rb = await asyncio.gather(a.auth(), b.auth())
+            assert ra["session"] != rb["session"]
+            assert h.transport.clients == 2
+
+            # Both sessions work at the same time (requests serialize through coordinator).
+            pa, pb = await asyncio.gather(
+                a.request("system.ping", {"ts": 1, "echo": False}),
+                b.request("system.ping", {"ts": 2, "echo": "b"}),
+            )
+            assert pa == {"ts": 1, "echo": False}
+            assert pb == {"ts": 2, "echo": "b"}
+            await asyncio.gather(
+                a.request("mouse.click", {"button": "left"}),
+                b.request("keyboard.key", {"key": "enter"}),
+            )
+            assert ("down", "left") in h.mouse.calls and ("up", "left") in h.mouse.calls
+            assert ("tap", "enter") in h.keyboard.calls
+
+            # A disconnects; B stays connected and authenticated, and C can join later.
+            await a.close()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and h.transport.clients != 1:
+                await asyncio.sleep(0.02)
+            assert h.transport.clients == 1
+            assert await b.request("system.ping", {"ts": 3}) == {"ts": 3, "echo": None}
+
+            c = h.connect("phone-c")
+            rc = await c.auth()
+            assert rc["session"] not in (ra["session"], rb["session"])
+            assert h.transport.clients == 2
+            await asyncio.gather(c.close(), b.close())
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and h.transport.clients != 0:
+                await asyncio.sleep(0.02)
+            assert h.transport.clients == 0
+        finally:
+            await h.stop()
+    run(go())
+
+
+def test_multiple_clients_share_held_state_without_early_release():
+    async def go():
+        h = await Harness().start()
+        try:
+            a = h.connect("phone-a")
+            b = h.connect("phone-b")
+            await asyncio.gather(a.auth(), b.auth())
+            await a.request("mouse.down", {"button": "left"})
+            await b.request("mouse.down", {"button": "left"})
+            await a.request("keyboard.key", {"key": "alt", "action": "press"})
+            await b.request("keyboard.key", {"key": "alt", "action": "press"})
+
+            await a.close()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and h.transport.clients != 1:
+                await asyncio.sleep(0.02)
+            # B still holds left + alt, so A's disconnect must not release hardware state.
+            assert ("up", "left") not in h.mouse.calls
+            assert ("release", "alt") not in h.keyboard.calls
+            assert await b.request("system.ping", {"ts": 4}) == {"ts": 4, "echo": None}
+
+            await b.close()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                if ("up", "left") in h.mouse.calls and ("release", "alt") in h.keyboard.calls:
+                    break
+                await asyncio.sleep(0.02)
+            assert ("up", "left") in h.mouse.calls
+            assert ("release", "alt") in h.keyboard.calls
+        finally:
+            await h.stop()
+    run(go())
+
+
 def test_cancel_protocol_errors_ping_and_binary_ignored():
     async def go():
         h = await Harness().start()

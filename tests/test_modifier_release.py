@@ -222,6 +222,33 @@ def test_coordinator_release_session_and_release_all():
     asyncio.run(run())
 
 
+def test_release_session_does_not_release_shared_hardware_state():
+    async def run() -> None:
+        coord = InputCoordinator()
+        mouse = RecordingMouseBackend()
+        kb = RecordingKeyboardBackend()
+        coord.bind(mouse, kb)
+        coord.note_key_down("s1", "alt")
+        coord.note_key_down("s2", "alt")
+        coord.note_mouse_down("s1", "left")
+        coord.note_mouse_down("s2", "left")
+
+        r1 = await coord.release_session("s1")
+        assert r1 == {"mouse": [], "keys": []}
+        assert mouse.ups == []
+        assert ("release", "alt") not in kb.events
+        assert kb.release_all_calls == 0
+        assert coord.pressed("s2") == {"mouse": ["left"], "keys": ["alt"]}
+
+        r2 = await coord.release_session("s2")
+        assert r2 == {"mouse": ["left"], "keys": ["alt"]}
+        assert mouse.ups == ["left"]
+        assert ("release", "alt") in kb.events
+        assert kb.release_all_calls == 1
+
+    asyncio.run(run())
+
+
 def test_win32_backend_startup_releases_modifiers_and_reports_stuck(monkeypatch):
     released_keys: list[str] = []
     keybd_ups: list[int] = []

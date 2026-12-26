@@ -61,7 +61,6 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 #views { flex: 1 1 auto; min-height: 0; display: flex; padding: 0 12px; }
 .view { display: none; width: 100%; min-height: 0; flex-direction: column; gap: 10px; -webkit-overflow-scrolling: touch; }
 .view.active { display: flex; }
-.keyboard-hint b { color: #a5f3fc; }
 
 /* ---------- mouse pad ---------- */
 .pad-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 0 0 auto; }
@@ -111,23 +110,22 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .btn-mouse.small { height: 40px; font-size: 12.5px; font-weight: 500; }
 
 /* ---------- keyboard ---------- */
-#view-keys { gap: 8px; overflow-y: auto; padding-bottom: 8px; }
-#view-keys > .mod-strip { margin-top: auto; }
+#view-keys { gap: 8px; overflow: hidden; padding-bottom: 8px; }
 .mod-strip {
-  display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; flex: 0 0 auto;
-  scrollbar-width: none;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px;
+  flex: 0 0 auto; padding: 0;
 }
-.mod-strip::-webkit-scrollbar { display: none; }
 .mod-strip button {
-  flex: 0 0 auto; height: 34px; padding: 0 11px; border-radius: 9px;
-  border: 1px solid var(--line); background: var(--card); color: #cbd5e1; font-size: 12px;
+  width: 100%; min-width: 0; height: 36px; padding: 0 3px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--card); color: #cbd5e1;
+  font-size: 11px; white-space: nowrap;
 }
 .mod-strip button.on { background: rgba(34,211,238,.2); border-color: rgba(34,211,238,.65); color: #a5f3fc; }
-.kbd { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; padding-top: 2px; }
-.kbd-row { display: flex; gap: 5px; justify-content: center; }
+.kbd { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 0; padding-top: 2px; }
+.kbd-row { display: flex; gap: 5px; justify-content: center; flex: 1 1 0; min-height: 0; }
 .kbd-spacer { flex: .42; }
 .key {
-  flex: 1 1 0; min-width: 0; height: 46px; border-radius: 8px;
+  flex: 1 1 0; min-width: 0; min-height: 0; height: auto; border-radius: 8px;
   border: 1px solid rgba(148,163,184,.18);
   background: linear-gradient(180deg, var(--key2), var(--key));
   color: #f8fafc; font-size: 18px; font-weight: 500;
@@ -141,7 +139,6 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .key.space { flex: 4.2 1 0; font-size: 13px; }
 .key.shift-on { background: rgba(34,211,238,.25); border-color: var(--accent); color: #a5f3fc; }
 .key.comma { font-size: 20px; }
-.keyboard-hint { color: #64748b; font-size: 11px; text-align: center; padding: 4px 0 8px; line-height: 1.5; }
 
 /* ---------- text ---------- */
 #view-text { gap: 10px; padding-bottom: 10px; }

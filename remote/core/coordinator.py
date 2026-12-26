@@ -55,10 +55,19 @@ class InputCoordinator:
                 log.warning("release_all_modifiers failed: %s", exc)
 
     async def release_session(self, session_id: str) -> dict[str, list[str]]:
-        """Release every mouse button/key held by this session (disconnect safety)."""
+        """Release every mouse button/key held by this session (disconnect safety).
+
+        Multi-controller safety: if another live session still holds the same
+        hardware button/key, only drop this session's ownership instead of
+        sending a physical key-up/button-up that would break the other user.
+        """
         async with self._lock:
-            buttons = sorted(self._pressed_mouse.pop(session_id, set()))
-            keys = sorted(self._pressed_keys.pop(session_id, set()))
+            owned_buttons = self._pressed_mouse.pop(session_id, set())
+            owned_keys = self._pressed_keys.pop(session_id, set())
+            held_by_others_mouse = set().union(*self._pressed_mouse.values()) if self._pressed_mouse else set()
+            held_by_others_keys = set().union(*self._pressed_keys.values()) if self._pressed_keys else set()
+            buttons = sorted(owned_buttons - held_by_others_mouse)
+            keys = sorted(owned_keys - held_by_others_keys)
             for button in buttons:
                 try:
                     if self._mouse_backend is not None:

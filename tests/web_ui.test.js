@@ -40,7 +40,14 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页内容贴屏幕下方', css.includes('#view-keys > .mod-strip { margin-top: auto; }'), true);
+check('键盘页所有键平铺铺满（无滚动/拖动，上方不留空）',
+    /#view-keys \{[^}]*overflow: hidden/.test(css)
+    && /\.mod-strip \{[^}]*display: grid/.test(css)
+    && /\.kbd-row \{[^}]*flex: 1 1 0/.test(css)
+    && /\.kbd \{[^}]*flex: 1 1 auto/.test(css)
+    && !css.includes('overflow-x: auto')
+    && !css.includes('margin-top: auto'), true);
+check('键盘页没有任何提示文字（Google 拼音布局等）', html.includes('kbdHint') || html.includes('Google 拼音式布局') || src.includes('Google 拼音式布局') || src.includes('kbdHint') || css.includes('.keyboard-hint'), false);
 
 // ---------------- PWA 安装条件（manifest + 192/512 PNG 图标 + service worker） ----------------
 console.log('--- PWA installability ---');
@@ -77,7 +84,7 @@ const els = {};
 function mkEl(tag) {
     const cls = new Set();
     const el = {
-        tagName: tag, children: [], dataset: {}, style: {}, value: '', textContent: '', innerHTML: '',
+        tagName: tag, children: [], dataset: {}, style: {}, value: '', innerHTML: '',
         checked: false, disabled: false, listeners: {},
         classList: {
             add: (...c) => c.forEach((x) => cls.add(x)),
@@ -105,6 +112,10 @@ function mkEl(tag) {
     Object.defineProperty(el, 'className', {
         get: () => [...cls].join(' '),
         set: (v) => { cls.clear(); String(v).split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+    });
+    Object.defineProperty(el, 'textContent', {
+        get: () => el._text || '',
+        set: (v) => { el._text = String(v); if (v === '') el.children.length = 0; },
     });
     return el;
 }
@@ -336,16 +347,84 @@ wheelDown.emit('lostpointercapture', { pointerId: 13 });
 check('lostpointercapture 也会停止滚轮', wheelDown.classList.contains('pressed'), false);
 t.air.enabled = false;
 
+console.log('--- 触摸板双指滚轮死区 ---');
+const padSent = [];
+t.state.authed = true;
+t.state.conn = { open: true, send: (m) => padSent.push(m) };
+const padEl = els.touchpad;
+const padEv = (x, y, id) => ({ pointerId: id, clientX: x, clientY: y, preventDefault() {} });
+const padScrollSum = () => padSent.filter((m) => m.op === 'mouse.scroll').reduce((sum, m) => sum + (m.args.dy || 0), 0);
+const padClicks = () => padSent.filter((m) => m.op === 'mouse.click').map((m) => m.args);
+// 1) 双指 13.5px 微漂移（在 14px 死区内）不触发滚轮
+padEl.emit('pointerdown', padEv(100, 100, 21));
+padEl.emit('pointerdown', padEv(140, 100, 22));
+for (let i = 1; i <= 45; i++) {
+    const y = 100 + i * 0.3;
+    padEl.emit('pointermove', padEv(100, y, 21));
+    padEl.emit('pointermove', padEv(140, y, 22));
+}
+padEl.emit('pointerup', padEv(100, 113.5, 21));
+padEl.emit('pointerup', padEv(140, 113.5, 22));
+check('双指 13.5px 微漂移不触发滚轮', padScrollSum(), 0);
+// 2) 双指 30px 明确下滑：越过 14px 死区后再累计 12px，滚 1 格且不误发右键
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(100, 100, 23));
+padEl.emit('pointerdown', padEv(140, 100, 24));
+for (let i = 1; i <= 100; i++) {
+    const y = 100 + i * 0.3;
+    padEl.emit('pointermove', padEv(100, y, 23));
+    padEl.emit('pointermove', padEv(140, y, 24));
+}
+padEl.emit('pointerup', padEv(100, 130, 23));
+padEl.emit('pointerup', padEv(140, 130, 24));
+check('双指缓慢下滑 30px 只滚 1 格（死区生效）', padScrollSum(), 1);
+check('滚轮触发后不误发右键', padClicks(), []);
+// 3) 明确双指滑动：15px 越过死区 + 24px 滚动，方向为 dy 正向，且不误发右键
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(100, 100, 25));
+padEl.emit('pointerdown', padEv(140, 100, 26));
+padEl.emit('pointermove', padEv(100, 101, 25));
+padEl.emit('pointermove', padEv(140, 101, 26));
+padEl.emit('pointermove', padEv(100, 116, 25));
+padEl.emit('pointermove', padEv(140, 116, 26));
+padEl.emit('pointermove', padEv(100, 140, 25));
+padEl.emit('pointermove', padEv(140, 140, 26));
+padEl.emit('pointerup', padEv(100, 140, 25));
+padEl.emit('pointerup', padEv(140, 140, 26));
+check('明确双指下滑触发 2 格滚轮', padScrollSum(), 2);
+check('明确双指滚动后不误发右键', padClicks(), []);
+// 4) 三指以上不触发滚轮（防手掌/第三指误触）
+padSent.length = 0;
+padEl.emit('pointerdown', padEv(100, 100, 27));
+padEl.emit('pointerdown', padEv(140, 100, 28));
+padEl.emit('pointerdown', padEv(180, 100, 29));
+for (let i = 1; i <= 30; i++) {
+    const y = 100 + i * 2;
+    padEl.emit('pointermove', padEv(100, y, 27));
+    padEl.emit('pointermove', padEv(140, y, 28));
+    padEl.emit('pointermove', padEv(180, y, 29));
+}
+padEl.emit('pointerup', padEv(100, 160, 27));
+padEl.emit('pointerup', padEv(140, 160, 28));
+padEl.emit('pointerup', padEv(180, 160, 29));
+check('三指滑动不触发滚轮', padScrollSum(), 0);
+
 console.log('--- 修饰键 stickyMods 生命周期与拖拽竞态防卡键 ---');
 const modSent = [];
 t.state.authed = true;
 t.state.conn = { open: true, send: (m) => modSent.push(m) };
 const altBtn = els.modStrip.children.find((b) => b.textContent === 'Alt');
 check('找到 Alt 粘滞键按钮', !!altBtn, true);
+const qKey = els.keyboard.children.flatMap((row) => row.children).find((b) => b.textContent === 'q');
+check('键盘渲染出 q 按键', !!qKey, true);
+qKey.emit('click', {});
+const keyClickFrame = modSent[modSent.length - 1];
+check('点击屏幕按键发送 keyboard.key', [keyClickFrame && keyClickFrame.op, keyClickFrame && keyClickFrame.args], ['keyboard.key', { key: 'q' }]);
 // 1) 选中 Alt 后 blur 必须清掉 stickyMods，后续按 t 发 keyboard.key 而非 chord
 altBtn.emit('click', {});
-check('点击 Alt 后进入待命态', els.kbdHint.innerHTML.includes('Alt'), true);
+check('点击 Alt 后按钮进入待命态（无文字提示）', els.modStrip.children.find((b) => b.textContent === 'Alt').classList.contains('on'), true);
 global.window.emit('blur', {});
+check('blur 后 Alt 待命态清除', els.modStrip.children.find((b) => b.textContent === 'Alt').classList.contains('on'), false);
 t.tapChar('t');
 const afterBlur = modSent[modSent.length - 1];
 check('blur 后清空 Alt 粘滞键（后续发 keyboard.key）', [afterBlur && afterBlur.op, afterBlur && afterBlur.args], ['keyboard.key', { key: 't' }]);

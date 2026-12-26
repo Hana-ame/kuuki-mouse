@@ -116,11 +116,15 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .btn-mouse.small { height: 40px; font-size: 12.5px; font-weight: 500; }
 
 /* ---------- keyboard ---------- */
-/* 参考 Termux：两行紧凑 extra-keys 直接贴在主键盘上方，键盘整体靠底，不拉伸按键 */
+/* 参考 Termux 的紧凑 extra-keys 条，直接贴主键盘上方；键盘簇整体靠底，不拉伸按键 */
 #view-keys { gap: 6px; justify-content: flex-end; overflow: hidden; padding-bottom: 8px; }
 .mod-strip {
-  display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); grid-auto-rows: 38px; gap: 4px;
-  flex: 0 0 auto; padding: 0;
+  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(3, 38px);
+  grid-template-areas:
+    "esc tab ins home pgup . up ."
+    "ctrl alt del end pgdn left down right"
+    "win shift bksp bksp bksp enter enter enter";
+  gap: 4px; flex: 0 0 auto; padding: 0;
 }
 .mod-strip button {
   width: 100%; height: 38px; min-width: 0; padding: 0 1px; border-radius: 7px;

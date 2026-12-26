@@ -40,12 +40,15 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页布局：全部功能键多行平铺置顶、主键盘贴底且按键固定 46px 不拉伸',
+check('键盘页布局：18 个功能键 3×6 网格铺满功能键区（与主键盘仅 8px 槽），主键盘贴底固定 46px 不拉伸',
     /#view-keys \{[^}]*overflow: hidden/.test(css)
+    && /#view-keys \{[^}]*gap: 8px/.test(css)
     && /\.mod-strip \{[^}]*display: grid/.test(css)
-    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(6/.test(css)
+    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(3/.test(css)
+    && /\.mod-strip \{[^}]*grid-auto-rows: minmax\(0, 1fr\)/.test(css)
+    && /\.mod-strip \{[^}]*flex: 1 1 auto/.test(css)
     && !/\.mod-strip \{[^}]*overflow-x: auto/.test(css)
-    && /\.kbd \{[^}]*margin-top: auto/.test(css)
+    && !/\.kbd \{[^}]*margin-top: auto/.test(css)
     && /\.kbd \{[^}]*flex: 0 0 auto/.test(css)
     && /\.kbd-row \{[^}]*flex: 0 0 auto/.test(css)
     && /\.key \{[^}]*height: 46px/.test(css)
@@ -453,6 +456,7 @@ const qKey = els.keyboard.children.flatMap((row) => row.children).find((b) => b.
 check('键盘渲染出 q 按键', !!qKey, true);
 const shiftBtn = els.modStrip.children.find((b) => b.textContent === 'Shift');
 check('功能键条有 Shift 且不再写成中/英', !!shiftBtn && !els.modStrip.children.some((b) => b.textContent.includes('中/英')), true);
+check('功能键区 18 个键填满 3×6 网格（含 Ins 完整编辑键）', [els.modStrip.children.length, els.modStrip.children.some((b) => b.textContent === 'Ins')], [18, true]);
 shiftBtn.emit('click', {});
 qKey.emit('click', {});
 const shiftFrame = modSent[modSent.length - 1];

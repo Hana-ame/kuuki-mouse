@@ -8,6 +8,16 @@ from remote.core import InputCoordinator, KuukiError, OpRegistry, OpSpec, Param
 
 from .keys import canonical_name, parse_chord, resolve_key
 
+# Pasting is not "write clipboard + Ctrl+V" back-to-back: Windows delivers
+# WM_CLIPBOARDUPDATE asynchronously, and apps that cache clipboard text may
+# still paste the OLD clipboard if Ctrl+V arrives immediately. Set, verify,
+# settle, then hold Ctrl+V long enough for the target app to process it.
+CLIPBOARD_READY_TIMEOUT_S = 0.6
+CLIPBOARD_SETTLE_S = 0.18
+PASTE_MODIFIER_GAP_S = 0.02
+PASTE_HOLD_S = 0.05
+PASTE_RESTORE_DELAY_S = 0.15
+
 
 def register_keyboard_ops(
     registry: OpRegistry,
@@ -91,26 +101,47 @@ def register_keyboard_ops(
                     pass
         return {"key": name, "ms": ms}
 
+    async def _await_clipboard_text(text: str) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CLIPBOARD_READY_TIMEOUT_S
+        while True:
+            try:
+                current = await asyncio.to_thread(clipboard_backend.get_text)
+            except Exception:
+                current = None
+            if current == text:
+                break
+            if loop.time() >= deadline:
+                raise KuukiError("internal", "剪贴板写入后校验失败，已取消粘贴（避免粘贴旧内容）")
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(CLIPBOARD_SETTLE_S)
+
     async def paste_op(args: dict[str, Any], session_id: str) -> dict[str, Any]:
         text = args["text"]
         restore = bool(args.get("restore_clipboard", False))
         async with coordinator.locked():
             old = await asyncio.to_thread(clipboard_backend.get_text) if restore else None
             await asyncio.to_thread(clipboard_backend.set_text, text)
+            await _await_clipboard_text(text)
             ctrl = resolve_key("ctrl")
             v = resolve_key("v")
+            pressed: list[Any] = []
             try:
                 backend.press_resolved(ctrl)
+                pressed.append(ctrl)
+                await asyncio.sleep(PASTE_MODIFIER_GAP_S)
                 backend.press_resolved(v)
+                pressed.append(v)
+                await asyncio.sleep(PASTE_HOLD_S)
             finally:
-                try:
-                    backend.release_resolved(v)
-                    backend.release_resolved(ctrl)
-                except Exception:
-                    pass
+                for key in reversed(pressed):
+                    try:
+                        backend.release_resolved(key)
+                    except Exception:
+                        pass
             if restore:
-                # Give the focused app a moment to read CF_UNICODETEXT before restoring.
-                await asyncio.sleep(0.08)
+                # Give the focused app time to read CF_UNICODETEXT after key-up.
+                await asyncio.sleep(PASTE_RESTORE_DELAY_S)
                 if old is not None:
                     await asyncio.to_thread(clipboard_backend.set_text, old)
         return {"pasted": len(text), "method": "clipboard", "restored": restore}

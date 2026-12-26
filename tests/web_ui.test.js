@@ -486,8 +486,163 @@ global.window.emit('blur', {});
 check('blur 期间立即补发 mouse.up 并清 dragPending', [t.state.dragPending, dragSent.some((m) => m.op === 'mouse.up')], [false, true]);
 const downId = dragSent[0].id;
 t.handleFrame({ v: 1, k: 'res', id: downId, ok: true, result: { button: 'left', down: true } });
-dragPromise.then(() => {
+dragPromise.then(async () => {
     check('迟到的 mouse.down 回包不会重新锁死 dragLocked', t.state.dragLocked, false);
+    console.log('--- 触摸板轻击后拖动（tap-then-drag） ---');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const padDownEv = (x, y, id) => Object.assign(padEv(x, y, id), { type: 'pointerdown', pointerType: 'touch', button: 0 });
+    const padMoveEv = (x, y, id) => Object.assign(padEv(x, y, id), { type: 'pointermove', pointerType: 'touch' });
+    const padUpEv = (x, y, id, type = 'pointerup') => Object.assign(padEv(x, y, id), { type, pointerType: 'touch' });
+    const tapSent = [];
+    t.state.conn = { open: true, send: (m) => tapSent.push(m) };
+    t.state.authed = true;
+    t.state.dragLocked = false;
+    t.state.dragPending = false;
+    t.state.tapDragging = false;
+    padEl.classList.remove('dragging', 'tap-dragging');
+    t.cancelPadGesture();
+
+    // 1) 普通轻点：先进入 200ms 待定窗，未等到第二击才补发左键
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 101));
+    padEl.emit('pointerup', padUpEv(100, 100, 101));
+    check('普通轻点在待定窗内不立即发 click', tapSent.filter((m) => m.op === 'mouse.click').length, 0);
+    await sleep(240);
+    check('待定窗结束后补发左键 click', tapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), [{ button: 'left' }]);
+
+    // 2) 轻击后 200ms 内原地再落指并拖动：取消第一击 click，发 down -> move -> up
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 102));
+    padEl.emit('pointerup', padUpEv(100, 100, 102));
+    await sleep(50);
+    padEl.emit('pointerdown', padDownEv(102, 101, 103));
+    check('第二击落指进入 armed，尚未发 mouse.down', tapSent.filter((m) => m.op === 'mouse.down').length, 0);
+    padEl.emit('pointermove', padMoveEv(115, 108, 103));
+    const downFrame = tapSent.find((m) => m.op === 'mouse.down');
+    check('越过 6px 阈值发 mouse.down(left) 并点亮 tap-dragging',
+        [downFrame && downFrame.args, t.state.tapDragging, padEl.classList.contains('tap-dragging'), padEl.classList.contains('dragging')],
+        [{ button: 'left' }, true, true, false]);
+    await sleep(30);
+    padEl.emit('pointerup', padUpEv(115, 108, 103));
+    const dragOps = tapSent.filter((m) => ['mouse.down', 'mouse.move_rel', 'mouse.up'].includes(m.op)).map((m) => m.op);
+    check('拖动顺序 down -> move_rel -> up，抬起后清理拖动状态',
+        [dragOps[0], dragOps.includes('mouse.move_rel'), dragOps[dragOps.length - 1], t.state.tapDragging, padEl.classList.contains('tap-dragging')],
+        ['mouse.down', true, 'mouse.up', false, false]);
+    check('轻击后拖动不提前发左键 click', tapSent.filter((m) => m.op === 'mouse.click').length, 0);
+
+    // 3) 轻击后第二次按住不移动，160ms 也进入拖动并可在松手时释放
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 104));
+    padEl.emit('pointerup', padUpEv(100, 100, 104));
+    await sleep(30);
+    padEl.emit('pointerdown', padDownEv(101, 100, 105));
+    await sleep(190);
+    check('第二击按住 160ms 未移动也发 mouse.down 进入拖动',
+        [tapSent.filter((m) => m.op === 'mouse.down').length, t.state.tapDragging], [1, true]);
+    padEl.emit('pointerup', padUpEv(101, 100, 105));
+    check('按住转拖动后松手发 mouse.up', [tapSent.filter((m) => m.op === 'mouse.up').length, t.state.tapDragging], [1, false]);
+
+    // 4) 原地快速二击（无移动）发 count:2，不发 down/up
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 106));
+    padEl.emit('pointerup', padUpEv(100, 100, 106));
+    await sleep(40);
+    padEl.emit('pointerdown', padDownEv(101, 101, 107));
+    padEl.emit('pointerup', padUpEv(101, 101, 107));
+    check('原地快速二击发 mouse.click count=2 且不发 down/up',
+        [tapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), tapSent.some((m) => m.op === 'mouse.down' || m.op === 'mouse.up')],
+        [[{ button: 'left', count: 2 }], false]);
+
+    // 5) 远距离第二次落指：先补发第一次 click，不误判拖动
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 108));
+    padEl.emit('pointerup', padUpEv(100, 100, 108));
+    await sleep(30);
+    padEl.emit('pointerdown', padDownEv(200, 200, 109));
+    check('远距离第二次落指立刻补发第一次左键 click',
+        tapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), [{ button: 'left' }]);
+    padEl.emit('pointermove', padMoveEv(210, 210, 109));
+    await sleep(30);
+    padEl.emit('pointerup', padUpEv(210, 210, 109));
+    check('远距离第二指不进入拖动', tapSent.filter((m) => m.op === 'mouse.down').length, 0);
+
+    // 6) ARMED 阶段第二指落下：撤销拖动意图，双指轻点仍为右键，不发 mouse.down
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 110));
+    padEl.emit('pointerup', padUpEv(100, 100, 110));
+    await sleep(30);
+    padEl.emit('pointerdown', padDownEv(101, 100, 111));
+    padEl.emit('pointerdown', padDownEv(140, 100, 112));
+    padEl.emit('pointerup', padUpEv(101, 100, 111));
+    padEl.emit('pointerup', padUpEv(140, 100, 112));
+    check('ARMED 状态第二指落下不发 mouse.down，双指轻点发右键',
+        [tapSent.some((m) => m.op === 'mouse.down'), tapSent.filter((m) => m.op === 'mouse.click').pop()?.args],
+        [false, { button: 'right' }]);
+
+    // 7) ACTIVE 阶段第二指介入：立即 mouse.up，抬起后不误发右键
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 113));
+    padEl.emit('pointerup', padUpEv(100, 100, 113));
+    await sleep(30);
+    padEl.emit('pointerdown', padDownEv(102, 101, 114));
+    padEl.emit('pointermove', padMoveEv(115, 108, 114));
+    padEl.emit('pointerdown', padDownEv(140, 101, 115));
+    check('拖动中第二指介入立刻 mouse.up 并清拖动状态',
+        [tapSent.filter((m) => m.op === 'mouse.up').length, t.state.tapDragging, padEl.classList.contains('tap-dragging')],
+        [1, false, false]);
+    padEl.emit('pointerup', padUpEv(102, 101, 114));
+    padEl.emit('pointerup', padUpEv(140, 101, 115));
+    check('拖动取消后双指抬起不误发右键', tapSent.filter((m) => m.op === 'mouse.click').length, 0);
+
+    // 8) lostpointercapture / pointercancel / blur：拖动中必须立刻释放左键
+    const cancelCases = [
+        ['lostpointercapture', 120, (id) => padEl.emit('lostpointercapture', padUpEv(115, 108, id, 'lostpointercapture'))],
+        ['pointercancel', 121, (id) => padEl.emit('pointercancel', padUpEv(115, 108, id, 'pointercancel'))],
+        ['window blur', 122, () => global.window.emit('blur', {})],
+    ];
+    for (const [label, baseId, cancel] of cancelCases) {
+        tapSent.length = 0;
+        padEl.emit('pointerdown', padDownEv(100, 100, baseId));
+        padEl.emit('pointerup', padUpEv(100, 100, baseId));
+        await sleep(30);
+        padEl.emit('pointerdown', padDownEv(102, 101, baseId + 30));
+        padEl.emit('pointermove', padMoveEv(115, 108, baseId + 30));
+        check(`${label}: 先进入拖动`, t.state.tapDragging, true);
+        cancel(baseId + 30);
+        check(`${label}: 中断立刻 mouse.up 并关闭拖动`,
+            [tapSent.filter((m) => m.op === 'mouse.up').length, t.state.tapDragging, padEl.classList.contains('tap-dragging')],
+            [1, false, false]);
+        await sleep(20);
+    }
+
+    // 9) 拖动锁定开启时单指轻点仍直接解锁，不进入待定左键
+    tapSent.length = 0;
+    t.state.dragLocked = true;
+    padEl.classList.add('dragging');
+    padEl.emit('pointerdown', padDownEv(100, 100, 130));
+    padEl.emit('pointerup', padUpEv(100, 100, 130));
+    const unlockFrame = tapSent.find((m) => m.op === 'mouse.up');
+    check('拖动锁定下单指轻点直接解锁发 mouse.up（不进入待定 click）',
+        [!!unlockFrame, tapSent.filter((m) => m.op === 'mouse.click').length], [true, 0]);
+    if (unlockFrame) t.handleFrame({ v: 1, k: 'res', id: unlockFrame.id, ok: true, result: {} });
+    await sleep(10);
+    check('解锁后 dragLocked 复位且无延迟左键',
+        [t.state.dragLocked, tapSent.filter((m) => m.op === 'mouse.click').length], [false, 0]);
+
+    // 10) 拖动中切 Tab：自动清理并释放左键
+    tapSent.length = 0;
+    padEl.emit('pointerdown', padDownEv(100, 100, 131));
+    padEl.emit('pointerup', padUpEv(100, 100, 131));
+    await sleep(30);
+    padEl.emit('pointerdown', padDownEv(102, 101, 132));
+    padEl.emit('pointermove', padMoveEv(115, 108, 132));
+    check('切 Tab 前拖动已激活', t.state.tapDragging, true);
+    tabs.find((tab) => tab.dataset.tab === 'keys').emit('click', {});
+    check('拖动中切到键盘 Tab 自动 mouse.up 并清理',
+        [tapSent.filter((m) => m.op === 'mouse.up').length, t.state.tapDragging], [1, false]);
+    tabs.find((tab) => tab.dataset.tab === 'mouse').emit('click', {});
+    t.cancelPadGesture();
+
     console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
     process.exit(fail ? 1 : 0);
 });

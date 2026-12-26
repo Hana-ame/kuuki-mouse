@@ -45,7 +45,7 @@
     room: '', authed: false, peer: null, conn: null, seq: 0, pending: new Map(),
     reconnectMs: 600, reconnectTimer: null, stoppedReconnect: false,
     screen: { width: 1920, height: 1080 }, session: '', server: null,
-    dragLocked: false, dragPending: false, chunkIn: new Map(), chunkSeq: 0,
+    dragLocked: false, dragPending: false, tapDragging: false, chunkIn: new Map(), chunkSeq: 0,
   };
 
   function normalizePairing(room, token) {
@@ -185,8 +185,8 @@
   }
 
   function fire(op, args = {}) {
-    if (!state.authed || !state.conn || !state.conn.open) return;
-    peerSend({ v: 1, k: 'req', id: ++state.seq, op, args });
+    if (!state.authed || !state.conn || !state.conn.open) return false;
+    return peerSend({ v: 1, k: 'req', id: ++state.seq, op, args });
   }
 
   function rejectPending(reason) {
@@ -201,7 +201,10 @@
     state.authed = false;
     state.chunkIn.clear();
     stopAllRepeats();
-    if (state.dragLocked) resetDragUI(); // server releases session-held buttons on disconnect
+    cancelPadGesture(); // clears pending tap / tap-drag timers; server releases held buttons on disconnect
+    state.dragPending = false;
+    if (state.dragLocked) resetDragUI();
+    else syncPadDragClasses();
     state.pending.forEach((item) => clearTimeout(item.timer));
     if (state.conn) {
       const conn = state.conn;
@@ -431,6 +434,74 @@
   let padSens = 1.3;
   const SCROLL_DEADZONE = 14;
   const SCROLL_STEP = 12;
+  const TAP_MAX_MS = 220;
+  const TAP_MOVE_PX = 8;
+  const TAP_DRAG_WINDOW_MS = 200;
+  const TAP_DRAG_MAX_DIST = 36;
+  const TAP_DRAG_START_PX = 6;
+  const TAP_DRAG_HOLD_MS = 160;
+
+  let pendingTap = null; // { x, y, tUp, timer } — first tap waiting to see if it is tap-then-drag
+  let tapDragHoldTimer = null;
+
+  function syncPadDragClasses() {
+    pad.classList.toggle('dragging', !!state.dragLocked);
+    pad.classList.toggle('tap-dragging', !!state.tapDragging);
+  }
+
+  function clearTapDragHoldTimer() {
+    if (tapDragHoldTimer !== null) {
+      clearTimeout(tapDragHoldTimer);
+      tapDragHoldTimer = null;
+    }
+  }
+
+  function cancelPendingTap() {
+    if (!pendingTap) return;
+    clearTimeout(pendingTap.timer);
+    pendingTap = null;
+  }
+
+  function flushPendingTap() {
+    if (!pendingTap) return;
+    clearTimeout(pendingTap.timer);
+    pendingTap = null;
+    if (state.dragLocked || state.dragPending || state.tapDragging) return;
+    if (!state.authed || !state.conn || !state.conn.open) return;
+    buzz(8);
+    req('mouse.click', { button: 'left' }).catch((err) => toast(err.message, true));
+  }
+
+  function startTapDrag() {
+    clearTapDragHoldTimer();
+    if (!gesture || gesture.tapDrag !== 'armed') return false;
+    if (state.dragLocked || state.dragPending || state.tapDragging) {
+      gesture.tapDrag = null;
+      return false;
+    }
+    if (!fire('mouse.down', { button: 'left' })) {
+      gesture.tapDrag = null;
+      return false;
+    }
+    state.tapDragging = true;
+    gesture.tapDrag = 'active';
+    gesture.moved = true;
+    syncPadDragClasses();
+    buzz(12);
+    return true;
+  }
+
+  function endTapDrag(flushPendingMove = false) {
+    clearTapDragHoldTimer();
+    if (gesture && gesture.tapDrag) gesture.tapDrag = null;
+    if (!state.tapDragging) return false;
+    if (flushPendingMove) flushMove();
+    else { pendingMoveX = 0; pendingMoveY = 0; }
+    state.tapDragging = false;
+    fire('mouse.up', { button: 'left' });
+    syncPadDragClasses();
+    return true;
+  }
 
   function readPadRect() { padRect = pad.getBoundingClientRect(); }
   window.addEventListener('resize', () => { readPadRect(); }, { passive: true });
@@ -452,14 +523,48 @@
     if (!padRect) readPadRect();
     try { pad.setPointerCapture(e.pointerId); } catch {}
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY });
+    const now = performance.now();
     if (pointers.size === 1) {
+      let tapDrag = null;
+      if (pendingTap) {
+        const dt = now - pendingTap.tUp;
+        const dist = Math.hypot(e.clientX - pendingTap.x, e.clientY - pendingTap.y);
+        if (!state.dragLocked && !state.dragPending && !state.tapDragging
+            && dt <= TAP_DRAG_WINDOW_MS && dist <= TAP_DRAG_MAX_DIST) {
+          // Second touch near the first tap in time/space: it may become tap-then-drag.
+          cancelPendingTap();
+          tapDrag = 'armed';
+        } else {
+          // A tap elsewhere (or too late): emit the first click immediately and continue normally.
+          flushPendingTap();
+        }
+      }
       gesture = {
-        startX: e.clientX, startY: e.clientY, t0: performance.now(),
+        startX: e.clientX, startY: e.clientY, t0: now,
         moved: false, maxPointers: 1, scrollAccX: 0, scrollAccY: 0, pairAvg: null,
         scrollStartAvg: null, scrollArmed: false,
+        tapDrag,
       };
+      if (tapDrag === 'armed') {
+        clearTapDragHoldTimer();
+        tapDragHoldTimer = setTimeout(() => {
+          tapDragHoldTimer = null;
+          if (pointers.size === 1 && gesture && gesture.tapDrag === 'armed') {
+            startTapDrag();
+          }
+        }, TAP_DRAG_HOLD_MS);
+      }
       pad.classList.add('active');
     } else if (gesture) {
+      // Any second finger cancels pending tap / armed tap-drag, and releases an active drag immediately.
+      cancelPendingTap();
+      clearTapDragHoldTimer();
+      if (state.tapDragging) {
+        endTapDrag(false);
+        gesture.moved = true;
+      } else if (gesture.tapDrag === 'armed') {
+        gesture.tapDrag = null;
+      }
       gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
       gesture.pairAvg = null;
       gesture.scrollStartAvg = null;
@@ -478,9 +583,20 @@
     if (pointers.size === 1) {
       const dx = nowX - p.lastX, dy = nowY - p.lastY;
       p.x = p.lastX = nowX; p.y = p.lastY = nowY;
+      if (gesture && gesture.tapDrag === 'armed') {
+        const dist = Math.hypot(nowX - gesture.startX, nowY - gesture.startY);
+        if (dist < TAP_DRAG_START_PX) return; // wait before issuing down/moves so drag starts at the tap point
+        if (startTapDrag()) {
+          const w = padRect.width || 320, h = padRect.height || 320;
+          const scaleX = (state.screen.width / w) * padSens;
+          const scaleY = (state.screen.height / h) * padSens;
+          queueMove((nowX - gesture.startX) * scaleX, (nowY - gesture.startY) * scaleY);
+        }
+        return;
+      }
       if (gesture) {
         const dist = Math.hypot(nowX - gesture.startX, nowY - gesture.startY);
-        if (dist > 8) gesture.moved = true;
+        if (dist > TAP_MOVE_PX) gesture.moved = true;
       }
       if (dx || dy) {
         const w = padRect.width || 320, h = padRect.height || 320;
@@ -538,6 +654,8 @@
   function onPadUp(e) {
     if (!pointers.has(e.pointerId)) return;
     e.preventDefault();
+    const isCancel = e.type === 'pointercancel' || e.type === 'lostpointercapture';
+    const up = pointers.get(e.pointerId);
     pointers.delete(e.pointerId);
     try { pad.releasePointerCapture(e.pointerId); } catch {}
     if (pointers.size === 1) {
@@ -562,18 +680,40 @@
     }
     if (pointers.size === 0) {
       pad.classList.remove('active');
-      if (gesture && !gesture.moved && (performance.now() - gesture.t0) < 260) {
-        if (state.dragLocked && gesture.maxPointers === 1) {
+      clearTapDragHoldTimer();
+      const g = gesture;
+      gesture = null;
+      if (state.tapDragging) {
+        endTapDrag(!isCancel);
+        return;
+      }
+      if (isCancel || !g) return;
+      if (g.tapDrag === 'armed') {
+        // Second tap released without moving or holding long enough: native double-click.
+        if (state.dragLocked || state.dragPending) return;
+        buzz(10);
+        req('mouse.click', { button: 'left', count: 2 }).catch((err) => toast(err.message, true));
+        return;
+      }
+      const dur = performance.now() - g.t0;
+      if (!g.moved && dur < TAP_MAX_MS) {
+        if (state.dragLocked && g.maxPointers === 1) {
           // While drag-lock is active a single tap releases the held left button.
           buzz(12);
           toggleDrag();
-        } else {
-          const button = gesture.maxPointers >= 2 ? 'right' : 'left';
+        } else if (g.maxPointers >= 2) {
           buzz(8);
-          req('mouse.click', { button }).catch((err) => toast(err.message, true));
+          req('mouse.click', { button: 'right' }).catch((err) => toast(err.message, true));
+        } else if (!state.dragPending) {
+          cancelPendingTap();
+          const upX = typeof e.clientX === 'number' ? e.clientX : up.x;
+          const upY = typeof e.clientY === 'number' ? e.clientY : up.y;
+          pendingTap = {
+            x: upX, y: upY, tUp: performance.now(),
+            timer: setTimeout(flushPendingTap, TAP_DRAG_WINDOW_MS),
+          };
         }
       }
-      gesture = null;
     }
   }
 
@@ -581,9 +721,13 @@
   pad.addEventListener('pointermove', onPadMove);
   pad.addEventListener('pointerup', onPadUp);
   pad.addEventListener('pointercancel', onPadUp);
+  pad.addEventListener('lostpointercapture', onPadUp);
   pad.addEventListener('contextmenu', (e) => e.preventDefault());
 
   function cancelPadGesture() {
+    cancelPendingTap();
+    endTapDrag(false);
+    clearTapDragHoldTimer();
     pointers.clear();
     gesture = null;
     pendingMoveX = 0; pendingMoveY = 0;
@@ -596,6 +740,8 @@
     }
   }
   function releaseHeldButtons() {
+    cancelPendingTap();
+    endTapDrag(false);
     stopAllRepeats();
     resetKeyboardMods();
     if (state.dragLocked || state.dragPending) {
@@ -605,7 +751,7 @@
     }
   }
   window.addEventListener('blur', () => { cancelPadGesture(); releaseHeldButtons(); });
-  window.addEventListener('pagehide', releaseHeldButtons);
+  window.addEventListener('pagehide', () => { cancelPadGesture(); releaseHeldButtons(); });
   window.addEventListener('pointerup', stopAllRepeats, true);
   window.addEventListener('pointercancel', stopAllRepeats, true);
   if (typeof document !== 'undefined' && document.addEventListener) {
@@ -620,15 +766,18 @@
   });
 
   function resetDragUI() {
-    if (!state.dragLocked) return;
-    state.dragLocked = false;
-    pad.classList.remove('dragging');
-    const btn = $('btn-drag');
-    btn.classList.remove('drag-on');
-    btn.textContent = '拖动锁定：关';
+    if (state.dragLocked) {
+      state.dragLocked = false;
+      const btn = $('btn-drag');
+      btn.classList.remove('drag-on');
+      btn.textContent = '拖动锁定：关';
+    }
+    syncPadDragClasses();
   }
 
   async function toggleDrag() {
+    cancelPendingTap();
+    if (state.tapDragging) endTapDrag(false);
     const btn = $('btn-drag');
     if (!state.dragLocked) {
       if (state.dragPending) return;
@@ -642,7 +791,7 @@
         }
         state.dragPending = false;
         state.dragLocked = true;
-        pad.classList.add('dragging');
+        syncPadDragClasses();
         btn.classList.add('drag-on');
         btn.textContent = '拖动锁定：开';
         toast('拖动已锁定（左键按住）');
@@ -659,6 +808,8 @@
   }
 
   function clickButton(button) {
+    cancelPendingTap();
+    if (state.tapDragging) endTapDrag(false);
     req('mouse.click', { button }).catch((err) => toast(err.message, true));
     buzz(8);
   }
@@ -1347,6 +1498,9 @@
       const name = tab.dataset.tab;
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
       document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+      if (name !== 'mouse') {
+        cancelPadGesture();
+      }
       if (name !== 'keys') {
         resetKeyboardMods();
       }
@@ -1390,6 +1544,7 @@
       clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
       addTextHistory, renderTextHistory, loadTextHistory,
       clearStickyMods, resetKeyboardMods, releaseHeldButtons,
+      cancelPadGesture, endTapDrag, flushPendingTap,
       air: AIR,
       airAngles, onDeviceMotion, onDeviceOrientation,
       quatFromDeviceEuler, quatFromAccel,

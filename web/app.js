@@ -1250,7 +1250,10 @@
       if (name !== 'keys') {
         resetKeyboardMods();
       }
-      if (name !== 'text') {
+      if (name === 'text') {
+        // 必须在点击事件里同步 focus，手机浏览器才会把它当作用户手势直接弹出键盘。
+        try { textInput.focus({ preventScroll: true }); } catch { textInput.focus(); }
+      } else {
         try { textInput.blur(); } catch {}
       }
     });

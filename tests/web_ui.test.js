@@ -89,7 +89,15 @@ function mkEl(tag) {
         addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
         emit(type, ev = {}) { for (const fn of (this.listeners[type] || [])) fn(ev); },
         contains() { return false; },
-        focus() {}, blur() {},
+        focus(opts) {
+            this.focused = true;
+            this.focusCount = (this.focusCount || 0) + 1;
+            this.lastFocusOpts = opts;
+        },
+        blur() {
+            this.focused = false;
+            this.blurCount = (this.blurCount || 0) + 1;
+        },
         setPointerCapture(id) { this.captured = id; },
         releasePointerCapture(id) { this.released = id; },
         getBoundingClientRect() { return { width: 320, height: 320, left: 0, top: 0, right: 320, bottom: 320 }; },
@@ -100,10 +108,27 @@ function mkEl(tag) {
     });
     return el;
 }
+const TAB_NAMES = ['mouse', 'keys', 'text', 'air'];
+const tabs = TAB_NAMES.map((name, i) => {
+    const b = mkEl('button');
+    b.dataset.tab = name;
+    if (i === 0) b.classList.add('active');
+    return b;
+});
+const views = TAB_NAMES.map((name, i) => {
+    const v = mkEl('section');
+    v.id = 'view-' + name;
+    if (i === 0) v.classList.add('active');
+    return v;
+});
 global.document = {
     getElementById: (id) => (els[id] = els[id] || mkEl('div')),
     createElement: mkEl,
-    querySelectorAll: () => [],
+    querySelectorAll: (sel) => {
+        if (sel === '.tab') return tabs;
+        if (sel === '.view') return views;
+        return [];
+    },
     activeElement: null,
 };
 global.window = {
@@ -165,6 +190,20 @@ check('地址栏 hash 已清除', global.history.calls[0], [null, '', '/v2/?debu
 check('配对暂存 sessionStorage', JSON.parse(store.get('kuuki_pair_v1')), { room: 'ABCDE', token: 's3cret' });
 check('调试 state 不含 token', Object.prototype.hasOwnProperty.call(t.state, 'token'), false);
 check('调试面不暴露 parseToken/parsePairing', ['parseToken', 'parsePairing'].some((k) => k in t), false);
+
+console.log('--- 点击文本 tab 自动 focus 调起手机键盘 ---');
+const textTab = tabs.find((tab) => tab.dataset.tab === 'text');
+const mouseTab = tabs.find((tab) => tab.dataset.tab === 'mouse');
+const textInput = els.textInput;
+check('初始不抢焦点', textInput.focused || false, false);
+textTab.emit('click', {});
+check('点击文本 tab 同步 focus textInput', [textInput.focused, textInput.focusCount, textInput.lastFocusOpts], [true, 1, { preventScroll: true }]);
+check('文本 view 激活且鼠标 view 隐藏', [
+    views.find((v) => v.id === 'view-text').classList.contains('active'),
+    views.find((v) => v.id === 'view-mouse').classList.contains('active'),
+], [true, false]);
+mouseTab.emit('click', {});
+check('切回鼠标 tab 时 blur textInput', [textInput.focused, textInput.blurCount], [false, 1]);
 
 console.log('--- PeerJS 连接 + auth 握手 ---');
 peer.handlers.open();

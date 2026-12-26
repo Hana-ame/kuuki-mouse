@@ -156,6 +156,26 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# ---- 体积压缩：剔除 pad 永远用不到的 Pillow 可选插件/编解码二进制 ----
+# pad 只做屏幕抓取(ImageGrab) / 核心 resize / QR 矩形绘制，不打开 AVIF/WebP、
+# 不用 FreeType 字体渲染、不用 ImageCms/ImageTk。PyInstaller 的 PIL 收集逻辑
+# 会把 site-packages/PIL 下全部扩展模块带进来，这里按文件名显式过滤，省约 6MB
+# 压缩后体积（_avif 一个就 7.5MB 未压缩）。(本地已用 import blocker 验证截图/缩放/QR 正常)
+_SKIP_PIL_BINARIES = {"_avif", "_imagingft", "_imagingcms", "_imagingtk", "_webp"}
+
+
+def _keep_binary(entry):
+    dest = str(entry[0]).replace("\\", "/")
+    parts = dest.split("/")
+    if len(parts) >= 2 and parts[-2].upper() == "PIL":
+        stem = parts[-1].split(".")[0]
+        if stem in _SKIP_PIL_BINARIES:
+            return False
+    return True
+
+
+a.binaries = [entry for entry in a.binaries if _keep_binary(entry)]
+
 exe = EXE(
     pyz,
     a.scripts,

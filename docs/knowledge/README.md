@@ -122,6 +122,7 @@
 - [HTTPS push 会永久卡死，push 走 SSH](env-git-push-ssh.md)
 - [本机特有的两个输入坑 (逐字输入被吞 / alt+space 被抢)](env-local-machine-input-quirks.md)
 - [WS 二进制帧头漏了 source_width, 缩放系数算出来永远是 1.0](env-ws-frame-missing-source-width.md)
+- [傻事：SSH 重启受控端落进 Session 0，手机连上但鼠标不动](env-ssh-restart-session0-no-input.md)
 
 ## 未修 / 未做清单
 
@@ -131,4 +132,4 @@
 
 ---
 
-共 **70 条**。新增知识点文件时按上述前缀命名，索引会自动接住它。
+共 **71 条**。新增知识点文件时按上述前缀命名，索引会自动接住它。

@@ -134,10 +134,10 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 .mod-strip button.on { background: rgba(34,211,238,.2); border-color: rgba(34,211,238,.65); color: #a5f3fc; }
 .mod-strip button:active { background: #263b5c; }
 .kbd { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; padding-top: 0; }
-.kbd-row { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 5px; flex: 0 0 auto; }
-.kbd-spacer { grid-column: span 1; }
+.kbd-row { display: flex; gap: 5px; justify-content: center; flex: 0 0 auto; }
+.kbd-spacer { flex: .42; }
 .key {
-  grid-column: span 2; min-width: 0; height: 46px; border-radius: 8px;
+  flex: 1 1 0; min-width: 0; height: 46px; border-radius: 8px;
   border: 1px solid rgba(148,163,184,.18);
   background: linear-gradient(180deg, var(--key2), var(--key));
   color: #f8fafc; font-size: 18px; font-weight: 500;
@@ -146,10 +146,12 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
   box-shadow: 0 2px 0 rgba(0,0,0,.35);
 }
 .key:active { transform: translateY(1px); background: #64748b; box-shadow: none; }
-.key.fn { grid-column: span 3; background: var(--keyfn); color: #cbd5e1; font-size: 13px; font-weight: 600; border-color: var(--line); }
-.key.wide { grid-column: span 3; font-size: 13px; }
-.key.space { grid-column: span 10; font-size: 13px; }
-.sym-row-2 .key.fn { grid-column: span 2; }
+.key.fn { flex: 1.35 1 0; background: var(--keyfn); color: #cbd5e1; font-size: 13px; font-weight: 600; border-color: var(--line); }
+.key.wide { flex: 1.9 1 0; font-size: 13px; }
+.key.space { flex: 4.2 1 0; font-size: 13px; }
+/* 仅收窄第二行：键宽与第三行字母一致，使 s-z、k-m 同列（其他行保持原样） */
+.main-row-1 .kbd-spacer { flex: 0 0 calc((100% - 40px) / 10.25 * .55 - 5px); }
+.main-row-1 .key { flex: 0 0 calc((100% - 40px) / 10.25); }
 .key.shift-on { background: rgba(34,211,238,.25); border-color: var(--accent); color: #a5f3fc; }
 .key.comma { font-size: 20px; }
 

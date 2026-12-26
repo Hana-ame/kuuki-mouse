@@ -23,7 +23,9 @@ on:
     # master 上得先有 remote/ 和 packaging/ 才能挂 —— remote 扩展合进 master 之后
     # (2026-09-20) 才把它加回来。之前挂过一次, master 上没这些目录, 一 push 就红。
     branches: [master, feat/remote-control]
-    tags: ["v*"]
+    # v2 的 kuuki-pad 由 build-pad-exe.yml 负责；legacy kuuki-agent 只接 v1* tag，
+    # 避免 push v2 tag 时旧 workflow 也往同一个 Release 挂 kuuki-agent 产物。
+    tags: ["v1*"]
   pull_request:
     branches: [master, feat/remote-control]
   workflow_dispatch:
@@ -311,8 +313,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: 发布 Release (仅 tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: 发布 Release (仅 v1* tag)
+        if: startsWith(github.ref, 'refs/tags/v1')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash

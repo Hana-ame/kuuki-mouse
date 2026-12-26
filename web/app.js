@@ -878,29 +878,28 @@
   const stickyMods = new Set(); // ctrl / alt / cmd / shift
 
   // 参考 Termux extra-keys 键盘：紧凑功能键条直接贴在主键盘上方，
-  // 行高 38px 与普通软键盘一致；导航六键（Ins/Home/PgUp + Del/End/PgDn）按全键盘 2×3 排，
-  // 方向键按 凸字形（↑ 在上中，← ↓ → 在下）排。用 CSS grid-template-areas 定位。
+  // 行高 38px 与普通软键盘一致；左侧修饰键对齐底部 3 行，
+  // 右侧导航六键（2×3）位于凸字形方向键正上方，Enter 占底行右侧 3 列。
   const MOD_KEYS = [
-    // 第 1 行：Esc/Tab + 全键盘导航区上排 + ↑
-    { token: 'esc', label: 'Esc', key: 'esc', area: 'esc' },
-    { token: 'tab', label: 'Tab', key: 'tab', area: 'tab' },
+    // 右侧导航区上排
     { token: 'insert', label: 'Ins', key: 'insert', area: 'ins' },
     { token: 'home', label: 'Home', key: 'home', area: 'home' },
     { token: 'page_up', label: 'PgUp', key: 'page_up', area: 'pgup' },
-    { token: 'up', label: '↑', key: 'up', area: 'up' },
-    // 第 2 行：Ctrl/Alt + 导航区下排（Del/End/PgDn）+ ← ↓ →
-    { token: 'ctrl', label: 'Ctrl', mod: 'ctrl', area: 'ctrl' },
-    { token: 'alt', label: 'Alt', mod: 'alt', area: 'alt' },
+    // 右侧导航区下排
     { token: 'delete', label: 'Del', key: 'delete', area: 'del' },
     { token: 'end', label: 'End', key: 'end', area: 'end' },
     { token: 'page_down', label: 'PgDn', key: 'page_down', area: 'pgdn' },
+    // 左侧修饰键（底部 3 行）+ 方向键凸字形 + Enter
+    { token: 'esc', label: 'Esc', key: 'esc', area: 'esc' },
+    { token: 'tab', label: 'Tab', key: 'tab', area: 'tab' },
+    { token: 'up', label: '↑', key: 'up', area: 'up' },
+    { token: 'ctrl', label: 'Ctrl', mod: 'ctrl', area: 'ctrl' },
+    { token: 'alt', label: 'Alt', mod: 'alt', area: 'alt' },
     { token: 'left', label: '←', key: 'left', area: 'left' },
     { token: 'down', label: '↓', key: 'down', area: 'down' },
     { token: 'right', label: '→', key: 'right', area: 'right' },
-    // 第 3 行：Win/Shift + 宽 ⌫ + 宽 Enter
     { token: 'cmd', label: 'Win', mod: 'cmd', area: 'win' },
     { token: 'shift', label: 'Shift', mod: 'shift', area: 'shift' },
-    { token: 'backspace', label: '⌫', key: 'backspace', area: 'bksp' },
     { token: 'enter', label: 'Enter', key: 'enter', area: 'enter' },
   ];
 

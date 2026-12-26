@@ -40,16 +40,19 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页布局：Termux 式 3 行紧凑 extra-keys（38px 行高）贴主键盘上方，导航六键 2×3 + 方向键凸字形',
+check('键盘页布局：5 行紧凑 extra-keys（38px 行高）贴主键盘上方，导航六键 2×3 在方向键上方，去掉宽 ⌫',
     /#view-keys \{[^}]*justify-content: flex-end/.test(css)
     && /#view-keys \{[^}]*overflow: hidden/.test(css)
     && /#view-keys \{[^}]*gap: 6px/.test(css)
     && /\.mod-strip \{[^}]*display: grid/.test(css)
     && /\.mod-strip \{[^}]*grid-template-columns: repeat\(8/.test(css)
-    && /\.mod-strip \{[^}]*grid-template-rows: repeat\(3, 38px\)/.test(css)
-    && css.includes('"esc tab ins home pgup . up ."')
-    && css.includes('"ctrl alt del end pgdn left down right"')
-    && css.includes('"win shift bksp bksp bksp enter enter enter"')
+    && /\.mod-strip \{[^}]*grid-template-rows: repeat\(5, 38px\)/.test(css)
+    && css.includes('". . . . . ins home pgup"')
+    && css.includes('". . . . . del end pgdn"')
+    && css.includes('"esc tab . . . . up ."')
+    && css.includes('"ctrl alt . . . left down right"')
+    && css.includes('"win shift . . . enter enter enter"')
+    && !css.includes('"win shift bksp bksp bksp enter enter enter"')
     && /\.mod-strip \{[^}]*flex: 0 0 auto/.test(css)
     && /\.mod-strip button \{[^}]*height: 38px/.test(css)
     && !/\.mod-strip \{[^}]*overflow-x: auto/.test(css)
@@ -472,12 +475,15 @@ const qKey = els.keyboard.children.flatMap((row) => row.children).find((b) => b.
 check('键盘渲染出 q 按键', !!qKey, true);
 const shiftBtn = els.modStrip.children.find((b) => b.textContent === 'Shift');
 check('功能键条有 Shift 且不再写成中/英', !!shiftBtn && !els.modStrip.children.some((b) => b.textContent.includes('中/英')), true);
-check('功能键区 18 个功能键全部平铺可见（含 Ins）', [els.modStrip.children.length, els.modStrip.children.some((b) => b.textContent === 'Ins')], [18, true]);
+check('功能键区 17 个功能键全部平铺可见（含 Ins，去掉宽 ⌫）', [els.modStrip.children.length, els.modStrip.children.some((b) => b.textContent === 'Ins'), els.modStrip.children.some((b) => b.textContent === '⌫')], [17, true, false]);
 const modAreas = Object.fromEntries(els.modStrip.children.map((b) => [b.textContent, b.style.gridArea]));
 check('方向键按凸字形（↑ 在上中，← ↓ → 在下）', [modAreas['↑'], modAreas['←'], modAreas['↓'], modAreas['→']], ['up', 'left', 'down', 'right']);
 check('导航六键按全键盘 2×3（Ins/Home/PgUp 上排，Del/End/PgDn 下排）',
     [modAreas['Ins'], modAreas['Home'], modAreas['PgUp'], modAreas['Del'], modAreas['End'], modAreas['PgDn']],
     ['ins', 'home', 'pgup', 'del', 'end', 'pgdn']);
+check('左侧修饰键区与 Enter 区域（Esc/Tab、Ctrl/Alt、Win/Shift、Enter）',
+    [modAreas['Esc'], modAreas['Tab'], modAreas['Ctrl'], modAreas['Alt'], modAreas['Win'], modAreas['Shift'], modAreas['Enter']],
+    ['esc', 'tab', 'ctrl', 'alt', 'win', 'shift', 'enter']);
 shiftBtn.emit('click', {});
 qKey.emit('click', {});
 const shiftFrame = modSent[modSent.length - 1];

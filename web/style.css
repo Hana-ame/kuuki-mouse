@@ -119,11 +119,13 @@ button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit
 /* 参考 Termux 的紧凑 extra-keys 条，直接贴主键盘上方；键盘簇整体靠底，不拉伸按键 */
 #view-keys { gap: 6px; justify-content: flex-end; overflow: hidden; padding-bottom: 8px; }
 .mod-strip {
-  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(3, 38px);
+  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(5, 38px);
   grid-template-areas:
-    "esc tab ins home pgup . up ."
-    "ctrl alt del end pgdn left down right"
-    "win shift bksp bksp bksp enter enter enter";
+    ". . . . . ins home pgup"
+    ". . . . . del end pgdn"
+    "esc tab . . . . up ."
+    "ctrl alt . . . left down right"
+    "win shift . . . enter enter enter";
   gap: 4px; flex: 0 0 auto; padding: 0;
 }
 .mod-strip button {

@@ -878,29 +878,25 @@
   const stickyMods = new Set(); // ctrl / alt / cmd / shift
 
   // 参考 Termux extra-keys 键盘：紧凑功能键条直接贴在主键盘上方，
-  // 行高 38px 与普通软键盘一致；左侧修饰键对齐底部 3 行，
-  // 右侧导航六键（2×3）位于凸字形方向键正上方，Enter 占底行右侧 3 列。
+  // 行高 38px 与普通软键盘一致；左侧按全键盘左缘排列
+  // Esc / Tab / Shift / Ctrl Win Alt，右侧导航六键位于凸字形方向键上方。
   const MOD_KEYS = [
-    // 右侧导航区上排
+    { token: 'esc', label: 'Esc', key: 'esc', area: 'esc' },
+    { token: 'tab', label: 'Tab', key: 'tab', area: 'tab' },
+    { token: 'shift', label: 'Shift', mod: 'shift', area: 'shift' },
+    { token: 'ctrl', label: 'Ctrl', mod: 'ctrl', area: 'ctrl' },
+    { token: 'cmd', label: 'Win', mod: 'cmd', area: 'win' },
+    { token: 'alt', label: 'Alt', mod: 'alt', area: 'alt' },
     { token: 'insert', label: 'Ins', key: 'insert', area: 'ins' },
     { token: 'home', label: 'Home', key: 'home', area: 'home' },
     { token: 'page_up', label: 'PgUp', key: 'page_up', area: 'pgup' },
-    // 右侧导航区下排
     { token: 'delete', label: 'Del', key: 'delete', area: 'del' },
     { token: 'end', label: 'End', key: 'end', area: 'end' },
     { token: 'page_down', label: 'PgDn', key: 'page_down', area: 'pgdn' },
-    // 左侧修饰键（底部 3 行）+ 方向键凸字形 + Enter
-    { token: 'esc', label: 'Esc', key: 'esc', area: 'esc' },
-    { token: 'tab', label: 'Tab', key: 'tab', area: 'tab' },
     { token: 'up', label: '↑', key: 'up', area: 'up' },
-    { token: 'ctrl', label: 'Ctrl', mod: 'ctrl', area: 'ctrl' },
-    { token: 'alt', label: 'Alt', mod: 'alt', area: 'alt' },
     { token: 'left', label: '←', key: 'left', area: 'left' },
     { token: 'down', label: '↓', key: 'down', area: 'down' },
     { token: 'right', label: '→', key: 'right', area: 'right' },
-    { token: 'cmd', label: 'Win', mod: 'cmd', area: 'win' },
-    { token: 'shift', label: 'Shift', mod: 'shift', area: 'shift' },
-    { token: 'enter', label: 'Enter', key: 'enter', area: 'enter' },
   ];
 
   const LAYOUT_MAIN = [

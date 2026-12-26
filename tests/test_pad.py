@@ -746,17 +746,31 @@ def test_remote_root_is_lazy_and_qr_png_needs_no_pillow():
     env["PYTHONPATH"] = str(root)
     code = textwrap.dedent(
         """
+        import importlib.util
         import io
         import struct
         import sys
 
+        # Simulate a bundle with PIL excluded: importlib.util.find_spec("PIL")
+        # returns None (qrcode 8.3+ checks this at import time), and any real
+        # import of PIL fails with ModuleNotFoundError like PyInstaller's loader.
+        _real_find_spec = importlib.util.find_spec
+
         class BlockPIL:
             def find_spec(self, name, path=None, target=None):
                 if name == "PIL" or name.startswith("PIL."):
-                    raise ImportError("PIL blocked in this test")
+                    raise ModuleNotFoundError("No module named 'PIL'", name="PIL")
                 return None
 
-        sys.meta_path.insert(0, BlockPIL())
+        _block_pil = BlockPIL()
+        sys.meta_path.insert(0, _block_pil)
+
+        def _find_spec_without_pil(name, package=None):
+            if name == "PIL" or name.startswith("PIL."):
+                return None
+            return _real_find_spec(name, package)
+
+        importlib.util.find_spec = _find_spec_without_pil
 
         import remote
         assert "remote.service" not in sys.modules
@@ -783,7 +797,8 @@ def test_remote_root_is_lazy_and_qr_png_needs_no_pillow():
         assert "PIL" not in sys.modules
 
         # Lazy exports still resolve in a normal environment (legacy screen needs Pillow).
-        sys.meta_path = [m for m in sys.meta_path if not isinstance(m, BlockPIL)]
+        importlib.util.find_spec = _real_find_spec
+        sys.meta_path.remove(_block_pil)
         from remote import RemoteError, ScreenCapture
         assert RemoteError is not None and ScreenCapture is not None
         print("LAZY_QR_OK")

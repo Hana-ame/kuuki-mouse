@@ -794,7 +794,9 @@
   }
 
   function tapChar(ch) {
-    if (ch.length === 1 && ch.codePointAt(0) > 127) { resetKeyboardMods(); pasteChar(ch); return; }
+    // 符号/标点全部走剪贴板粘贴：Windows 中文输入法/不同键盘布局下，
+    // Unicode 符号的 key 注入经常丢字符，粘贴能稳定输入任意符号。
+    if (!/^[a-zA-Z0-9]$/.test(ch)) { resetKeyboardMods(); pasteChar(ch); return; }
     if (stickyMods.size) {
       const keys = [...stickyMods, ch];
       stickyMods.clear(); renderModStrip();
@@ -866,7 +868,57 @@
   // ---------------- text tab ----------------
   const textInput = $('textInput');
   const textStatus = $('textStatus');
+  const textHistoryEl = $('textHistory');
+  const TEXT_HISTORY_MAX = 30;
+  let textHistory = [];
   function setTextStatus(s) { textStatus.textContent = s; }
+  function textHistoryKey() { return `kuuki_text_history_v1:${state.room || 'default'}`; }
+  function loadTextHistory() {
+    try {
+      const raw = localStorage.getItem(textHistoryKey());
+      const arr = JSON.parse(raw || '[]');
+      textHistory = Array.isArray(arr)
+        ? arr.filter((it) => it && typeof it.text === 'string').slice(0, TEXT_HISTORY_MAX)
+        : [];
+    } catch { textHistory = []; }
+  }
+  function saveTextHistory() {
+    try { localStorage.setItem(textHistoryKey(), JSON.stringify(textHistory)); } catch {}
+  }
+  function renderTextHistory() {
+    if (!textHistoryEl) return;
+    textHistoryEl.textContent = '';
+    if (!textHistory.length) {
+      const empty = document.createElement('div');
+      empty.className = 'text-history-empty';
+      empty.textContent = '暂无历史记录';
+      textHistoryEl.appendChild(empty);
+      return;
+    }
+    textHistory.forEach((item) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'text-history-item';
+      const d = new Date(item.ts || Date.now());
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      b.textContent = `${hh}:${mm}  ${item.text}`;
+      b.addEventListener('click', () => {
+        textInput.value = item.text;
+        setTextStatus('已载入历史记录');
+        try { textInput.focus({ preventScroll: true }); } catch { textInput.focus(); }
+      });
+      textHistoryEl.appendChild(b);
+    });
+  }
+  function addTextHistory(text) {
+    const value = String(text || '');
+    if (!value.trim()) return;
+    textHistory = [{ text: value, ts: Date.now() }, ...textHistory.filter((it) => it.text !== value)]
+      .slice(0, TEXT_HISTORY_MAX);
+    saveTextHistory();
+    renderTextHistory();
+  }
 
   $('btn-send-text').addEventListener('click', async () => {
     const text = textInput.value;
@@ -876,6 +928,7 @@
     setTextStatus('正在发送…');
     try {
       const res = await req('keyboard.paste', { text }, { timeout: 12000, deadline_ms: 10000 });
+      addTextHistory(text);
       setTextStatus(`已粘贴 ${res.pasted} 个字符到电脑`);
       textInput.value = '';
       toast('已发送到电脑');
@@ -905,6 +958,19 @@
   $('btn-clear-text').addEventListener('click', () => {
     textInput.value = '';
     setTextStatus('');
+    textInput.focus();
+  });
+
+  $('btn-text-enter').addEventListener('click', () => {
+    req('keyboard.key', { key: 'enter' })
+      .then(() => setTextStatus('已发送回车'))
+      .catch((err) => { setTextStatus('失败：' + err.message); toast(err.message, true); });
+  });
+
+  $('btn-clear-text-history').addEventListener('click', () => {
+    textHistory = [];
+    saveTextHistory();
+    renderTextHistory();
     textInput.focus();
   });
 
@@ -1299,6 +1365,8 @@
   const pairing = parsePairing();
   state.room = pairing.room;
   authToken = pairing.token;
+  loadTextHistory();
+  renderTextHistory();
   if (location.hash) {
     if (pairing.room) storePairing(pairing);
     try {
@@ -1320,6 +1388,7 @@
       state, req, fire, connect, peerSend, feedChunk,
       handleFrame,
       clickButton, toggleDrag, onKeyToken, sendKeyToken, tapChar,
+      addTextHistory, renderTextHistory, loadTextHistory,
       clearStickyMods, resetKeyboardMods, releaseHeldButtons,
       air: AIR,
       airAngles, onDeviceMotion, onDeviceOrientation,

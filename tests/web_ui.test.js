@@ -161,6 +161,13 @@ global.sessionStorage = {
     removeItem: (k) => store.delete(k),
     clear: () => store.clear(),
 };
+const localStore = new Map();
+global.localStorage = {
+    getItem: (k) => (localStore.has(k) ? localStore.get(k) : null),
+    setItem: (k, v) => localStore.set(k, String(v)),
+    removeItem: (k) => localStore.delete(k),
+    clear: () => localStore.clear(),
+};
 global.history = {
     calls: [],
     replaceState(...args) { this.calls.push(args); },
@@ -420,6 +427,33 @@ check('键盘渲染出 q 按键', !!qKey, true);
 qKey.emit('click', {});
 const keyClickFrame = modSent[modSent.length - 1];
 check('点击屏幕按键发送 keyboard.key', [keyClickFrame && keyClickFrame.op, keyClickFrame && keyClickFrame.args], ['keyboard.key', { key: 'q' }]);
+const currentKbdButtons = () => els.keyboard.children.flatMap((row) => row.children);
+modSent.length = 0;
+currentKbdButtons().find((b) => b.textContent === '?123').emit('click', {});
+check('?123 切到符号层并显示 @ 键', currentKbdButtons().some((b) => b.textContent === '@'), true);
+currentKbdButtons().find((b) => b.textContent === '1').emit('click', {});
+let symFrame = modSent[modSent.length - 1];
+check('符号层数字键直发 keyboard.key', [symFrame && symFrame.op, symFrame && symFrame.args], ['keyboard.key', { key: '1' }]);
+modSent.length = 0;
+currentKbdButtons().find((b) => b.textContent === '@').emit('click', {});
+symFrame = modSent[modSent.length - 1];
+check('符号键 @ 改走剪贴板粘贴确保可输入', [symFrame && symFrame.op, symFrame && symFrame.args], ['keyboard.paste', { text: '@' }]);
+currentKbdButtons().find((b) => b.textContent === 'ABC').emit('click', {});
+check('符号层 ABC 可切回主键盘', currentKbdButtons().some((b) => b.textContent === 'q'), true);
+
+console.log('--- 文本 tab 回车快捷键与历史记录 ---');
+modSent.length = 0;
+els['btn-text-enter'].emit('click', {});
+let enterFrame = modSent[modSent.length - 1];
+check('文本 tab 回车按钮发送 enter', [enterFrame && enterFrame.op, enterFrame && enterFrame.args], ['keyboard.key', { key: 'enter' }]);
+t.addTextHistory('第一段历史');
+t.addTextHistory('second history');
+check('文本历史写入 localStorage', JSON.parse(localStore.get('kuuki_text_history_v1:ABCDE')).map((x) => x.text), ['second history', '第一段历史']);
+check('文本历史渲染两条', els.textHistory.children.length, 2);
+els.textHistory.children[0].emit('click', {});
+check('点击历史记录回填文本框', textInput.value, 'second history');
+els['btn-clear-text-history'].emit('click', {});
+check('清空历史后显示空提示', [els.textHistory.children.length, els.textHistory.children[0].textContent], [1, '暂无历史记录']);
 // 1) 选中 Alt 后 blur 必须清掉 stickyMods，后续按 t 发 keyboard.key 而非 chord
 altBtn.emit('click', {});
 check('点击 Alt 后按钮进入待命态（无文字提示）', els.modStrip.children.find((b) => b.textContent === 'Alt').classList.contains('on'), true);

@@ -7,7 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
+import textwrap
 import time
+from pathlib import Path
 
 from peerjs.enums import ConnectionEventType, PeerEventType
 
@@ -732,3 +737,47 @@ def test_cancel_protocol_errors_ping_and_binary_ignored():
         finally:
             await h3.stop()
     run(go())
+
+
+def test_slim_av_stub_supports_aiortc_datachannel_in_clean_process():
+    """kuuki-pad.spec swaps PyAV for packaging/slim_av; keep it aiortc-compatible."""
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(root / "packaging" / "slim_av"), str(root)]
+    )
+    code = textwrap.dedent(
+        """
+        import asyncio
+        import aiortc
+        import av
+
+        assert getattr(av, "__kuuki_av_stub__", False) is True, av.__file__
+        assert "site-packages" not in (av.__file__ or "")
+        from aiortc import RTCPeerConnection
+
+        async def main():
+            a = RTCPeerConnection()
+            b = RTCPeerConnection()
+            a.createDataChannel("kuuki")
+            await a.setLocalDescription(await a.createOffer())
+            await b.setRemoteDescription(a.localDescription)
+            await b.setLocalDescription(await b.createAnswer())
+            await a.setRemoteDescription(b.localDescription)
+            await a.close()
+            await b.close()
+
+        asyncio.run(main())
+        print("SLIM_AV_OK")
+        """
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(root),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
+    assert "SLIM_AV_OK" in proc.stdout

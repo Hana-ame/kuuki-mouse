@@ -52,6 +52,8 @@ REQUIRED = {
     "WebRTC 栈": [
         "aiortc",
         "av",
+        "av.audio.codeccontext",
+        "av.video.codeccontext",
         "aioice",
         "pyee.asyncio",
         "aiohttp",

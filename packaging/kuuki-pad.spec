@@ -5,8 +5,12 @@
 控制端默认是 GitHub Pages 手机 Web；``--addr`` 本地 HTTP+WS 页面与 GitHub Pages
 共用仓库 ``web/`` 静态树，因此把 ``web/`` 一起打进包，默认不监听任何端口。
 
-为什么是 onedir: aiortc / av 带大量 DLL，onefile 每次启动都解压到临时目录，
-冷启动慢且容易被杀软拦截；onedir 解压即用。
+为什么是 onedir: 除 PyAV 外的 WebRTC 依赖 (cryptography/pylibsrtp 等) 仍带原生扩展，
+onefile 每次启动都解压到临时目录，冷启动慢且容易被杀软拦截；onedir 解压即用。
+
+为什么用 packaging/slim_av: aiortc 在 import 时无条件 import PyAV (av)，但 kuuki-pad
+只用 WebRTC DataChannel，从不收发音视频。这里把精简的 ``av`` stub 放到 pathex 最前面
+替代真实 PyAV，剔除 av.libs 下约 29 MiB 的 FFmpeg DLL；任何媒体 codec 调用都会显式报错。
 
 为什么显式列一堆 hiddenimports: 下面这些 import 在函数体内，PyInstaller 静态分析
 看不到；漏掉的表现是 exe --selftest 通过、真正连 broker 或按键/粘贴时才炸:
@@ -22,6 +26,7 @@
 """
 
 import os
+import re
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
@@ -31,6 +36,7 @@ from PyInstaller.utils.hooks import (
 
 # SPECPATH 由 PyInstaller 注入，指向 packaging/；仓库根是上一级。
 ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
+SLIM_AV_DIR = os.path.join(SPECPATH, "slim_av")
 
 
 def _collect(name):
@@ -82,12 +88,29 @@ peerjs_hidden = [
     "peerjs.ext.http_proxy",
 ]
 
+# aiortc 在 import 期就会 import av；pathex 里的 packaging/slim_av 提供
+# DataChannel-only 的 av stub，阻止 PyInstaller 收集 site-packages 的真实 PyAV/FFmpeg。
+av_stub_hidden = [
+    "av",
+    "av.container",
+    "av.frame",
+    "av.logging",
+    "av.packet",
+    "av.audio",
+    "av.audio.codeccontext",
+    "av.audio.stream",
+    "av.video",
+    "av.video.codeccontext",
+    "av.video.frame",
+    "av.video.stream",
+]
+
 # peerjs fork 拉进来的 WebRTC 栈
 webrtc_hidden = (
     _collect("aiortc")
-    + _collect("av")
     + _collect("aioice")
     + _collect("aiohttp")
+    + av_stub_hidden
     + [
         "pyee",
         "pyee.asyncio",
@@ -124,21 +147,22 @@ hiddenimports = list(
     )
 )
 
-binaries = _libs("av") + _libs("aiortc") + _libs("aioice") + _libs("pylibsrtp")
+binaries = _libs("aiortc") + _libs("aioice") + _libs("pylibsrtp")
 datas = (
-    _data("av")
-    + _data("aiortc")
+    _data("aiortc")
     # --addr 本地 HTTP+WS 页面直接复用 GitHub Pages 的 web/ 静态树
     + [(os.path.join(ROOT, "web"), "web")]
 )
 
 a = Analysis(
     [os.path.join(SPECPATH, "pad_entry.py")],
-    pathex=[ROOT],
+    # 必须把 slim_av 放在最前：aiortc 的 av import 会解析到 stub，而不是已安装的 PyAV。
+    pathex=[SLIM_AV_DIR, ROOT],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    # 覆盖 hooks-contrib 的 hook-av.py（否则它会把真实 site-packages/av.libs 全收进来）
+    hookspath=[os.path.join(SPECPATH, "pyinstaller_hooks")],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
@@ -175,6 +199,23 @@ def _keep_binary(entry):
 
 
 a.binaries = [entry for entry in a.binaries if _keep_binary(entry)]
+# Belt-and-suspenders: even if a hook still tries to inject PyAV/FFmpeg, drop it.
+_AV_DLL_RE = re.compile(
+    r"^(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale).*\.(dll|pyd)$",
+    re.IGNORECASE,
+)
+
+
+def _keep_av(entry):
+    dest = str(entry[0]).replace("\\", "/")
+    parts = dest.split("/")
+    if "av.libs" in parts:
+        return False
+    return not _AV_DLL_RE.match(parts[-1])
+
+
+a.binaries = [entry for entry in a.binaries if _keep_av(entry)]
+a.datas = [entry for entry in a.datas if _keep_av(entry)]
 
 exe = EXE(
     pyz,

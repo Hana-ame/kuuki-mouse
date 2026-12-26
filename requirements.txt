@@ -21,7 +21,9 @@ Pillow>=10.0     # qrcode 生成 PNG (qr.make_image 需要 PIL)
 #
 # 无需 --no-deps, 已刻意避开版本冲突:
 #   - fork 用 `from pyee.asyncio import AsyncIOEventEmitter`, 兼容 aiortc 要求的 pyee>=13
-#   - av>=14 (aiortc 1.11+ 不在限制 <14; 8.x 在 py3.12 无 wheel 会编译失败)
+#   - av>=14: aiortc 的 PyPI 元数据仍依赖 av（源码/测试运行需要真实 PyAV wheel）；
+#     Windows 打包的 kuuki-pad.exe 在 packaging/kuuki-pad.spec 里用
+#     packaging/slim_av/av (DataChannel-only stub) 替代真实 PyAV，不收集 av.libs/FFmpeg。
 aiortc>=1.11
 av>=14.0
 pyee>=13

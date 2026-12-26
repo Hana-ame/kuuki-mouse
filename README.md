@@ -348,6 +348,7 @@ kuuki-pad.exe --addr 0.0.0.0:8788     # 局域网手机可访问（token 仍强�
 - WS 连接和 PeerJS 连接共用同一个 `MultiSourceIngress` + 帧分类器（auth/session/分块/心跳/错误模型一致）；PeerJS 始终是 `preferred`。
 - `--addr` 未给定时 WS source 保持 disabled，`--selftest` 的 `listening_socket` 为 `false`；给定 `--addr` 后打印的 `本机打开` URL 已带房间码和 token（形如 `http://127.0.0.1:8788/#/<房间码>?token=<token>`）。
 - 第三个数据源槽位 `alpha` 目前是**协议扩展钩子**（`MultiSourceIngress.register_source("alpha")` + `register_protocol(...)`），没有接任何具体网络实现；它和 WS/PeerJS 共用分类器，方便以后接入自定义隧道。
+- **精简打包（DataChannel-only）**：`kuuki-pad.exe` 只用 PeerJS DataChannel，打包时用 `packaging/slim_av/av` 这个最小 `av` stub 替代真实 PyAV/FFmpeg（`packaging/kuuki-pad.spec` 把 `slim_av` 放在 `pathex` 最前并移除 `av.libs` 收集），省掉约 29 MiB 压缩后的 FFmpeg DLL；`--selftest` 输出 `"av_stub": true`，任何音视频 codec 调用都会显式报错。源码/测试运行仍使用真实的 `av` wheel，PeerJS 协议与 HTML 控制页不变。
 
 ## KA 常驻部署：交互式计划任务与重启（重要）
 

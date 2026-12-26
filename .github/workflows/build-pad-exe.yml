@@ -30,6 +30,8 @@ on:
       - 'requirements*.txt'
       - 'packaging/pad_entry.py'
       - 'packaging/kuuki-pad.spec'
+      - 'packaging/slim_av/**'
+      - 'packaging/pyinstaller_hooks/**'
       - 'packaging/check_pad_bundle.py'
       - 'packaging/pad-README.txt'
       - 'packaging/pad-installer.iss'
@@ -101,6 +103,7 @@ jobs:
           $text | Write-Host
           if ($text -notmatch '"service":\s*"kuuki-agent-pad"') { throw "selftest 输出缺少 service" }
           if ($text -notmatch '"transport":\s*"peerjs"') { throw "selftest 输出缺少 peerjs" }
+          if ($text -notmatch '"av_stub":\s*true') { throw "打包版应使用 packaging/slim_av 的 DataChannel-only av stub（不应收集 PyAV/FFmpeg）" }
           if ($text -notmatch '"listening_socket":\s*false') { throw "默认 selftest 不应监听端口" }
           $wsJson = & $exe --selftest --addr 127.0.0.1:8788
           if ($LASTEXITCODE -ne 0) { throw "kuuki-pad --selftest --addr 退出码 $LASTEXITCODE" }
@@ -154,6 +157,12 @@ jobs:
           $badPil = @(Get-ChildItem 'dist\kuuki-pad' -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Directory.Name -eq 'PIL' -and $_.Name.Split('.')[0] -in @('_avif','_imagingft','_imagingcms','_imagingtk','_webp') })
           if ($badPil.Count -gt 0) { throw "Pillow 可选插件未剔除: $($badPil.Name -join ', ')" }
+          $badAv = @(Get-ChildItem 'dist\kuuki-pad' -Recurse -ErrorAction SilentlyContinue |
+            Where-Object {
+              $_.Name -eq 'av.libs' -or
+              ($_.Name -match '^(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale).*\.(dll|pyd)$')
+            })
+          if ($badAv.Count -gt 0) { throw "PyAV/FFmpeg 未剔除: $($badAv.Name -join ', ')" }
 
       - name: 编译安装包 (Inno Setup)
         shell: pwsh

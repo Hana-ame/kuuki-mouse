@@ -37,6 +37,19 @@ def _utf8_stdio() -> None:
             pass
 
 
+def _av_stub_active() -> bool:
+    """Import aiortc (and its av dependency) and report whether the slim stub is loaded.
+
+    Also serves as a packaged-build smoke test: if the wheel/PYZ is missing any
+    stub module that aiortc imports, --selftest fails instead of only failing
+    when someone tries to start PeerJS.
+    """
+    import aiortc  # noqa: F401
+    import av
+
+    return bool(getattr(av, "__kuuki_av_stub__", False))
+
+
 def gen_room_code() -> str:
     return "".join(secrets.choice(ROOM_ALPHABET) for _ in range(ROOM_LEN))
 
@@ -299,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
                 if ws_transport is not None else None
             ),
             "ingress": transport.ingress.describe(),
+            "av_stub": _av_stub_active(),
         }
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0

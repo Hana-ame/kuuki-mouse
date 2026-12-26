@@ -56,10 +56,18 @@ check('键盘页布局：Termux 式 3 行紧凑 extra-keys（38px 行高）贴�
     && !/\.mod-strip \{[^}]*flex: 1 1 auto/.test(css)
     && !/\.kbd \{[^}]*margin-top: auto/.test(css)
     && /\.kbd \{[^}]*flex: 0 0 auto/.test(css)
-    && /\.kbd-row \{[^}]*flex: 0 0 auto/.test(css)
+    && /\.kbd-row \{[^}]*display: grid/.test(css)
+    && /\.kbd-row \{[^}]*grid-template-columns: repeat\(20, minmax\(0, 1fr\)\)/.test(css)
+    && /\.kbd-spacer \{[^}]*grid-column: span 1/.test(css)
+    && /\.key \{[^}]*grid-column: span 2/.test(css)
     && /\.key \{[^}]*height: 46px/.test(css)
-    && !/\.kbd-row \{[^}]*flex: 1 1 0/.test(css)
     && !/\.key \{[^}]*height: auto/.test(css), true);
+check('主键盘 20 列网格：全键盘错位对齐（s-z / k-m 同列），功能键 1.5 键宽，符号行不溢出',
+    /\.key\.fn \{[^}]*grid-column: span 3/.test(css)
+    && /\.key\.wide \{[^}]*grid-column: span 3/.test(css)
+    && /\.key\.space \{[^}]*grid-column: span 10/.test(css)
+    && /\.sym-row-2 \.key\.fn \{[^}]*grid-column: span 2/.test(css)
+    && src.includes("symLayer ? 'sym' : 'main'") && src.includes("-row-${idx}"), true);
 check('文本 tab：单行说明、单行四辅助按钮、输入框可收缩且页面可滚、--app-h 适配软键盘',
     /\.text-head \{[^}]*white-space: nowrap/.test(css)
     && /\.text-actions \{[^}]*grid-template-columns: 1\.45fr 1\.45fr \.65fr \.65fr/.test(css)

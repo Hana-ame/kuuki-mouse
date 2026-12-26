@@ -1022,7 +1022,7 @@
     const rows = symLayer ? LAYOUT_SYM : LAYOUT_MAIN;
     rows.forEach((row, idx) => {
       const rowEl = document.createElement('div');
-      rowEl.className = 'kbd-row';
+      rowEl.className = `kbd-row ${symLayer ? 'sym' : 'main'}-row-${idx}`;
       if (!symLayer && idx === 1) {
         const spacer = document.createElement('div');
         spacer.className = 'kbd-spacer';

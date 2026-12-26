@@ -40,11 +40,11 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页布局：18 个功能键 3×6 网格铺满功能键区（与主键盘仅 8px 槽），主键盘贴底固定 46px 不拉伸',
+check('键盘页布局：18 个功能键 2×9 标准行高网格铺满功能键区（与主键盘仅 8px 槽），主键盘贴底固定 46px 不拉伸',
     /#view-keys \{[^}]*overflow: hidden/.test(css)
     && /#view-keys \{[^}]*gap: 8px/.test(css)
     && /\.mod-strip \{[^}]*display: grid/.test(css)
-    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(3/.test(css)
+    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(2/.test(css)
     && /\.mod-strip \{[^}]*grid-auto-rows: minmax\(0, 1fr\)/.test(css)
     && /\.mod-strip \{[^}]*flex: 1 1 auto/.test(css)
     && !/\.mod-strip \{[^}]*overflow-x: auto/.test(css)

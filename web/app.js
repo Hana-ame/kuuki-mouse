@@ -877,26 +877,26 @@
   let shiftOn = false;
   const stickyMods = new Set(); // ctrl / alt / cmd / shift
 
-  // 3 列 × 6 行铺满功能键区，网格自身吃掉顶部到主键盘之间的全部高度；
-  // 顺序按“编辑/导航 → 方向 → 修饰键/Enter”排，18 个键正好填满 6 行。
+  // 2 列 × 9 行铺满功能键区：每行保持接近主键盘的标准行高（约 51px），
+  // 不做成巨大的方块；按编辑/导航/方向/修饰键就近配对。
   const MOD_KEYS = [
     { token: 'esc', label: 'Esc', key: 'esc' },
     { token: 'tab', label: 'Tab', key: 'tab' },
-    { token: 'backspace', label: '⌫', key: 'backspace' },
     { token: 'home', label: 'Home', key: 'home' },
-    { token: 'up', label: '↑', key: 'up' },
     { token: 'end', label: 'End', key: 'end' },
-    { token: 'left', label: '←', key: 'left' },
-    { token: 'down', label: '↓', key: 'down' },
-    { token: 'right', label: '→', key: 'right' },
     { token: 'page_up', label: 'PgUp', key: 'page_up' },
     { token: 'page_down', label: 'PgDn', key: 'page_down' },
-    { token: 'delete', label: 'Del', key: 'delete' },
     { token: 'insert', label: 'Ins', key: 'insert' },
+    { token: 'delete', label: 'Del', key: 'delete' },
+    { token: 'left', label: '←', key: 'left' },
+    { token: 'right', label: '→', key: 'right' },
+    { token: 'up', label: '↑', key: 'up' },
+    { token: 'down', label: '↓', key: 'down' },
     { token: 'ctrl', label: 'Ctrl', mod: 'ctrl' },
     { token: 'alt', label: 'Alt', mod: 'alt' },
     { token: 'cmd', label: 'Win', mod: 'cmd' },
     { token: 'shift', label: 'Shift', mod: 'shift' },
+    { token: 'backspace', label: '⌫', key: 'backspace' },
     { token: 'enter', label: 'Enter', key: 'enter' },
   ];
 

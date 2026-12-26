@@ -40,14 +40,17 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页布局：18 个功能键 2×9 标准行高网格铺满功能键区（与主键盘仅 8px 槽），主键盘贴底固定 46px 不拉伸',
-    /#view-keys \{[^}]*overflow: hidden/.test(css)
-    && /#view-keys \{[^}]*gap: 8px/.test(css)
+check('键盘页布局：Termux 式 2×9 紧凑功能键条（38px 行高）直接贴在主键盘上方，键盘整体靠底且按键不拉伸',
+    /#view-keys \{[^}]*justify-content: flex-end/.test(css)
+    && /#view-keys \{[^}]*overflow: hidden/.test(css)
+    && /#view-keys \{[^}]*gap: 6px/.test(css)
     && /\.mod-strip \{[^}]*display: grid/.test(css)
-    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(2/.test(css)
-    && /\.mod-strip \{[^}]*grid-auto-rows: minmax\(0, 1fr\)/.test(css)
-    && /\.mod-strip \{[^}]*flex: 1 1 auto/.test(css)
+    && /\.mod-strip \{[^}]*grid-template-columns: repeat\(9/.test(css)
+    && /\.mod-strip \{[^}]*grid-auto-rows: 38px/.test(css)
+    && /\.mod-strip \{[^}]*flex: 0 0 auto/.test(css)
+    && /\.mod-strip button \{[^}]*height: 38px/.test(css)
     && !/\.mod-strip \{[^}]*overflow-x: auto/.test(css)
+    && !/\.mod-strip \{[^}]*flex: 1 1 auto/.test(css)
     && !/\.kbd \{[^}]*margin-top: auto/.test(css)
     && /\.kbd \{[^}]*flex: 0 0 auto/.test(css)
     && /\.kbd-row \{[^}]*flex: 0 0 auto/.test(css)

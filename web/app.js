@@ -877,9 +877,10 @@
   let shiftOn = false;
   const stickyMods = new Set(); // ctrl / alt / cmd / shift
 
-  // 2 列 × 9 行铺满功能键区：每行保持接近主键盘的标准行高（约 51px），
-  // 不做成巨大的方块；按编辑/导航/方向/修饰键就近配对。
+  // 参考 Termux extra-keys 键盘：两行紧凑功能键条直接贴在主键盘上方，
+  // 行高 38px 与普通软键盘一致，不再用大块按钮铺满屏幕。
   const MOD_KEYS = [
+    // 第一行：编辑/翻页/退格（9 键）
     { token: 'esc', label: 'Esc', key: 'esc' },
     { token: 'tab', label: 'Tab', key: 'tab' },
     { token: 'home', label: 'Home', key: 'home' },
@@ -888,15 +889,16 @@
     { token: 'page_down', label: 'PgDn', key: 'page_down' },
     { token: 'insert', label: 'Ins', key: 'insert' },
     { token: 'delete', label: 'Del', key: 'delete' },
-    { token: 'left', label: '←', key: 'left' },
-    { token: 'right', label: '→', key: 'right' },
-    { token: 'up', label: '↑', key: 'up' },
-    { token: 'down', label: '↓', key: 'down' },
+    { token: 'backspace', label: '⌫', key: 'backspace' },
+    // 第二行：修饰键 + 方向键 + Enter（9 键）
     { token: 'ctrl', label: 'Ctrl', mod: 'ctrl' },
     { token: 'alt', label: 'Alt', mod: 'alt' },
     { token: 'cmd', label: 'Win', mod: 'cmd' },
     { token: 'shift', label: 'Shift', mod: 'shift' },
-    { token: 'backspace', label: '⌫', key: 'backspace' },
+    { token: 'left', label: '←', key: 'left' },
+    { token: 'up', label: '↑', key: 'up' },
+    { token: 'down', label: '↓', key: 'down' },
+    { token: 'right', label: '→', key: 'right' },
     { token: 'enter', label: 'Enter', key: 'enter' },
   ];
 

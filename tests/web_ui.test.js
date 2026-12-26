@@ -28,7 +28,7 @@ function check(name, got, want) {
 
 // ---------------- 静态资源与 PeerJS-only 检查 ----------------
 console.log('--- GitHub Pages 静态资源 ---');
-check('index.html 引用 style.css', html.includes('href="style.css"'), true);
+check('index.html 引用 style.css', /href="style\.css(\?[^"]*)?"/.test(html), true);
 check('index.html 引用 vendor/peerjs.min.js', html.includes('src="vendor/peerjs.min.js"'), true);
 check('index.html 引用 app.js', html.includes('src="app.js"'), true);
 check('index.html 不再引用 /static/ 或 mqtt', html.includes('/static/') || html.includes('mqtt'), false);

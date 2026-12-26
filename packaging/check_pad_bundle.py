@@ -96,6 +96,11 @@ def load_modules(toc_path: str) -> set[str]:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(description="检查 kuuki-pad PyInstaller 产物依赖")
     parser.add_argument(
         "build_dir",

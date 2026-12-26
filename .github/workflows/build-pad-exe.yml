@@ -1,0 +1,194 @@
+# 用 PyInstaller 构建 v2 受控端 kuuki-pad.exe (Windows，仅 feat/peerjs-ingress-v2 分支)
+#
+# 为什么单独一个 workflow:
+#   - 旧的 build-agent.yml 打的是 master/feat/remote-control 上的 legacy
+#     kuuki-agent.exe (入口 remote/__main__.py，默认还带 WS/gRPC)；
+#   - v2 的控制台受控端入口是 remote.app (PeerJS-only，手机 Web 在 GitHub Pages)，
+#     由 packaging/kuuki-pad.spec 打包，触发分支和产物名都不同。
+#
+# 触发:
+#   - push 到 feat/peerjs-ingress-v2 (源码/打包文件变化): 构建 + artifact
+#   - push tag v2*: 额外创建/更新 GitHub Release 并挂上 zip / setup exe
+#   - 手动 workflow_dispatch
+#
+# 产物:
+#   - kuuki-pad-windows-x64.zip   onedir 解压即用
+#   - kuuki-pad-setup.exe         安装包 (runner 有 Inno Setup 时)
+name: Build kuuki-pad (v2 PeerJS server)
+
+on:
+  push:
+    branches: [feat/peerjs-ingress-v2]
+    tags: ["v2*"]
+  pull_request:
+    branches: [feat/peerjs-ingress-v2]
+    paths:
+      - 'remote/**'
+      - 'peerjs/**'
+      - 'requirements*.txt'
+      - 'packaging/pad_entry.py'
+      - 'packaging/kuuki-pad.spec'
+      - 'packaging/check_pad_bundle.py'
+      - 'packaging/pad-README.txt'
+      - 'packaging/pad-installer.iss'
+      - '.github/workflows/build-pad-exe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-pad-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 准备 Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-build.txt
+          python -c "import PyInstaller; print('pyinstaller', PyInstaller.__version__)"
+          python -c "import remote.app.cli, remote.app.bootstrap, remote.transports.peerjs.adapter, peerjs.peer, aiortc, av, aioice, pynput, PIL, qrcode; print('v2 imports ok')"
+
+      - name: 准备 Node (跑 web 界面逻辑测试)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 单元测试 (打包前先确认逻辑没坏)
+        run: pytest tests -q
+
+      - name: web 界面逻辑/安全检查
+        env:
+          PY: python
+        run: |
+          node --check web/app.js
+          node tests/web_ui.test.js
+          node tests/web_security.test.js
+
+      - name: PyInstaller 打包
+        run: pyinstaller packaging/kuuki-pad.spec --noconfirm --distpath dist --workpath build/pad
+
+      - name: 冒烟 —— 启动 / 参数 / 自检
+        shell: pwsh
+        run: |
+          $exe = 'dist\kuuki-pad\kuuki-pad.exe'
+          if (-not (Test-Path $exe)) { throw "找不到 $exe" }
+          & $exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "kuuki-pad --help 退出码 $LASTEXITCODE" }
+          $json = & $exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "kuuki-pad --selftest 退出码 $LASTEXITCODE" }
+          $text = ($json -join "`n")
+          $text | Write-Host
+          if ($text -notmatch '"service":\s*"kuuki-agent-pad"') { throw "selftest 输出缺少 service" }
+          if ($text -notmatch '"transport":\s*"peerjs"') { throw "selftest 输出缺少 peerjs" }
+
+      - name: 检查打包依赖 (惰性 import 是否真的进包)
+        run: python packaging/check_pad_bundle.py build/pad/kuuki-pad
+
+      - name: 深度冒烟 —— 真起一次 PeerJS 服务 (需要外网, 失败不阻塞)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $room = "CIPAD" + (Get-Random -Minimum 10000 -Maximum 99999)
+          $token = "ci-smoke-token"
+          $out = 'pad_smoke.log'; $err = 'pad_smoke.err'
+          $p = Start-Process -FilePath 'dist\kuuki-pad\kuuki-pad.exe' -ArgumentList @('--room', $room, '--token', $token, '--no-qr') -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -NoNewWindow
+          $ok = $false
+          try {
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              if ((Test-Path $out) -and ((Get-Content $out -Raw -Encoding UTF8) -match '已启动')) { $ok = $true; break }
+              if ($p.HasExited) { break }
+            }
+            if (Test-Path $out) { Get-Content $out -Encoding UTF8 | Write-Host }
+            if (Test-Path $err) { Get-Content $err -Encoding UTF8 | Write-Host }
+            if (-not $ok) { throw "PeerJS 未在 60 秒内注册成功" }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+
+      - name: 准备 README 并压缩 zip
+        shell: pwsh
+        run: |
+          Copy-Item 'packaging\pad-README.txt' 'dist\kuuki-pad\README.txt'
+          Compress-Archive -Path 'dist\kuuki-pad\*' -DestinationPath 'kuuki-pad-windows-x64.zip' -Force
+          Get-Item 'kuuki-pad-windows-x64.zip' | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+
+      - name: 编译安装包 (Inno Setup)
+        shell: pwsh
+        run: |
+          $candidates = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Host '这个 runner 上没有 Inno Setup, 跳过安装包编译'
+            exit 0
+          }
+          $ver = '0.0.0-dev'
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $ver = $env:GITHUB_REF_NAME }
+          Write-Host "ISCC: $iscc / version: $ver"
+          & $iscc 'packaging\pad-installer.iss' "/DMyAppVersion=$ver"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC 编译失败 (退出码 $LASTEXITCODE)" }
+          Get-Item 'kuuki-pad-setup.exe' | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+
+      - name: 上传安装包
+        if: hashFiles('kuuki-pad-setup.exe') != ''
+        uses: actions/upload-artifact@v5
+        with:
+          overwrite: true
+          name: kuuki-pad-setup
+          path: kuuki-pad-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 上传便携包
+        uses: actions/upload-artifact@v5
+        with:
+          overwrite: true
+          name: kuuki-pad-windows-x64
+          path: kuuki-pad-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 发布 Release (仅 v2* tag)
+        if: startsWith(github.ref, 'refs/tags/v2')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSETS=(kuuki-pad-windows-x64.zip)
+          if [ -f kuuki-pad-setup.exe ]; then
+            ASSETS+=(kuuki-pad-setup.exe)
+          fi
+          echo "要挂的产物: ${ASSETS[*]}"
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} 已存在, 覆盖上传产物"
+            gh release upload "${GITHUB_REF_NAME}" "${ASSETS[@]}" \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "kuuki-pad ${GITHUB_REF_NAME}" \
+              --notes "v2 PeerJS 手机控制端受控程序 (kuuki-pad.exe) Windows x64 构建。解压 kuuki-pad-windows-x64.zip 或运行 kuuki-pad-setup.exe 安装。手机控制端在 GitHub Pages: https://hana-ame.github.io/kuuki-mouse/v2/" \
+              "${ASSETS[@]}"
+          fi

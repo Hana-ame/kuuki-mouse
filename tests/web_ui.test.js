@@ -40,12 +40,16 @@ check('app.js 不包含 WebSocket / /ws / location.host',
 check('app.js 使用 PeerJS 建立 DataConnection',
     src.includes('new Peer()') && src.includes('peer.connect(') && src.includes("serialization: 'json'"), true);
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
-check('键盘页所有键平铺铺满（无滚动/拖动，上方不留空）',
+check('键盘页布局：横向滚动功能键条置顶，主键盘紧随其下且按键固定高度不拉伸',
     /#view-keys \{[^}]*overflow: hidden/.test(css)
-    && /\.mod-strip \{[^}]*display: grid/.test(css)
-    && /\.kbd-row \{[^}]*flex: 1 1 0/.test(css)
-    && /\.kbd \{[^}]*flex: 1 1 auto/.test(css)
-    && !css.includes('overflow-x: auto')
+    && /\.mod-strip \{[^}]*display: flex/.test(css)
+    && /\.mod-strip \{[^}]*overflow-x: auto/.test(css)
+    && !/\.mod-strip \{[^}]*margin-top: auto/.test(css)
+    && /\.kbd \{[^}]*flex: 0 0 auto/.test(css)
+    && /\.kbd-row \{[^}]*flex: 0 0 auto/.test(css)
+    && /\.key \{[^}]*height: 46px/.test(css)
+    && !/\.kbd-row \{[^}]*flex: 1 1 0/.test(css)
+    && !/\.key \{[^}]*height: auto/.test(css)
     && !css.includes('margin-top: auto'), true);
 check('键盘页没有任何提示文字（Google 拼音布局等）', html.includes('kbdHint') || html.includes('Google 拼音式布局') || src.includes('Google 拼音式布局') || src.includes('kbdHint') || css.includes('.keyboard-hint'), false);
 

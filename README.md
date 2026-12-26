@@ -332,6 +332,41 @@ pip 上的 peerjs-python (1.5.1) 是把 JS 版 PeerJS 直接翻译的移植版, 
 
 fork 版本同 JS 版 PeerJS 服务器协议互通 (手机浏览器用官方 JS 版), 无兼容问题。
 
+## KA 常驻部署：交互式计划任务与重启（重要）
+
+KA（`DESKTOP-KA08GRL`）上的受控端 `kuuki-pad.exe` 通过 Windows **计划任务**常驻，**不要经 SSH 直接重启**。
+
+计划任务 `kuuki-mouse-pad` 的配置要点：
+
+- **主体**：`Lumin`，`LogonType = Interactive`（必须跑在用户交互会话里，`pynput` 才能读写桌面输入）
+- **动作**：`powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\Users\lumin\kuuki-mouse\run-server.ps1"`
+- `run-server.ps1`（部署机本地脚本，不入库）清掉代理环境变量后启动 exe（当前为 `kuuki-pad-v2.1.0\kuuki-pad.exe`），产物都在 `C:\Users\lumin\kuuki-mouse\`：
+  - 日志：`real_pad_server.log`
+  - 错误日志：`real_pad_server.err`
+  - PID：`real_pad_server.pid`
+  - 配对二维码：`pair_pad_live.png`
+
+### 正确重启
+
+```powershell
+Stop-Process -Name 'kuuki-pad' -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+Start-ScheduledTask -TaskName 'kuuki-mouse-pad'
+Start-Sleep -Seconds 6
+Get-Process kuuki-pad | Select-Object Id,SessionId,StartTime,Path
+```
+
+### 重启后必须校验
+
+1. `(Get-Process kuuki-pad).SessionId` 等于 `(Get-Process explorer).SessionId`（2026-12-27 实测均为 `1`）；
+2. `real_pad_server.err` 为 0 字节（至少不能有 `mouse.move_rel failed` / `TypeError`），且 `real_pad_server.log` 本轮有新写入（已打印 PeerJS ID / 二维码）。
+
+### 坑：SSH 直接启动会落进 Session 0
+
+在 SSH 的 PowerShell 里直接 `Start-Process powershell.exe -File run-server.ps1` 会把进程放进 **Session 0（非交互会话）**。现象：进程活着、PeerJS 能连、手机页面显示「已连接」，但 `pynput` 的 `GetCursorPos` 返回 `None`，`remote/modules/mouse/win32.py` 的 `x, y = self._mouse.position` 每帧抛 `TypeError: cannot unpack non-iterable NoneType object`，鼠标完全不动。
+
+**判据**：不能凭「进程在 + 页面已连接」判断可用，必须核对上面的 `SessionId` 与 stderr。完整记录见 [docs/knowledge/env-ssh-restart-session0-no-input.md](docs/knowledge/env-ssh-restart-session0-no-input.md)。
+
 ## 环境小坑 (本机)
 
 shell 里有裸的 `socks_proxy=172.29.80.1:10808` (无 scheme) 环境变量, 会被

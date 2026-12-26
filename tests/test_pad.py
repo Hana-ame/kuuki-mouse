@@ -739,6 +739,68 @@ def test_cancel_protocol_errors_ping_and_binary_ignored():
     run(go())
 
 
+def test_remote_root_is_lazy_and_qr_png_needs_no_pillow():
+    """Pad packaging relies on these two properties to keep legacy/Pillow out of PYZ."""
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(root)
+    code = textwrap.dedent(
+        """
+        import io
+        import struct
+        import sys
+
+        class BlockPIL:
+            def find_spec(self, name, path=None, target=None):
+                if name == "PIL" or name.startswith("PIL."):
+                    raise ImportError("PIL blocked in this test")
+                return None
+
+        sys.meta_path.insert(0, BlockPIL())
+
+        import remote
+        assert "remote.service" not in sys.modules
+        assert "remote.screen" not in sys.modules
+        assert "PIL" not in sys.modules
+
+        import qrcode
+        from remote.app.cli import _qr_png_selftest
+        from remote.app.qr_png import PNG_SIGNATURE, qr_png_bytes
+
+        qr = qrcode.QRCode(border=2, box_size=8)
+        qr.add_data("https://example.com/pad")
+        qr.make(fit=True)
+        data = qr_png_bytes(qr)
+        assert data.startswith(PNG_SIGNATURE)
+        assert data[12:16] == b"IHDR"
+        width, height = struct.unpack(">II", data[16:24])
+        side = len(qr.get_matrix()) * 8
+        assert (width, height) == (side, side), (width, height, side)
+        buf = io.StringIO()
+        qr.print_ascii(out=buf, tty=False)
+        assert len(buf.getvalue()) > 0
+        assert _qr_png_selftest() is True
+        assert "PIL" not in sys.modules
+
+        # Lazy exports still resolve in a normal environment (legacy screen needs Pillow).
+        sys.meta_path = [m for m in sys.meta_path if not isinstance(m, BlockPIL)]
+        from remote import RemoteError, ScreenCapture
+        assert RemoteError is not None and ScreenCapture is not None
+        print("LAZY_QR_OK")
+        """
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(root),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
+    assert "LAZY_QR_OK" in proc.stdout
+
+
 def test_slim_av_stub_supports_aiortc_datachannel_in_clean_process():
     """kuuki-pad.spec swaps PyAV for packaging/slim_av; keep it aiortc-compatible."""
     root = Path(__file__).resolve().parents[1]

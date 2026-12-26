@@ -20,6 +20,9 @@
 ``ctl``           **多机控制端**: registry + 别名/组/广播分发 + 结果汇总 (``-m remote.ctl``)
 ``win``       WSL → Windows 的实验性 PowerShell 桥 (未接入服务端, 见 ``win/host.py``)
 
+公开名字按需加载 (PEP 562)：仅 ``import remote.app.*`` 的 v2 pad 进程不会因为
+包根 eager import ``service``/``screen`` 而把旧版截屏/OCR/ops 和 Pillow 一起拖进 PYZ。
+
 快速开始::
 
     python -m remote                  # 默认只开 PeerJS (房间码配对, 不需要端口)
@@ -27,9 +30,9 @@
     python -m remote.client ws ping
     python -m remote.client ws screenshot shot.png
 """
+from __future__ import annotations
 
-from .service import RemoteError, RemoteService, VERSION
-from .screen import Capture, Region, ScreenCapture
+from importlib import import_module
 
 __all__ = [
     "RemoteError",
@@ -39,3 +42,25 @@ __all__ = [
     "Region",
     "ScreenCapture",
 ]
+
+_LAZY_EXPORTS = {
+    "RemoteError": ".service",
+    "RemoteService": ".service",
+    "VERSION": ".service",
+    "Capture": ".screen",
+    "Region": ".screen",
+    "ScreenCapture": ".screen",
+}
+
+
+def __getattr__(name: str):
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(module_name, __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))

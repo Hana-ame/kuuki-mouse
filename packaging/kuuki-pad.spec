@@ -12,12 +12,16 @@ onefile 每次启动都解压到临时目录，冷启动慢且容易被杀软拦
 只用 WebRTC DataChannel，从不收发音视频。这里把精简的 ``av`` stub 放到 pathex 最前面
 替代真实 PyAV，剔除 av.libs 下约 29 MiB 的 FFmpeg DLL；任何媒体 codec 调用都会显式报错。
 
+为什么用 hookspath: 除空覆盖 hook-av 外，还用 packaging/pyinstaller_hooks 覆盖
+hook-websockets（只收 asyncio 客户端）、hook-pynput（只收 win32 后端）、
+hook-dns.rdata（aioice mDNS 只用 GenericRdata，不需要收集 ~100 个 rdtypes）。
+
 为什么显式列一堆 hiddenimports: 下面这些 import 在函数体内，PyInstaller 静态分析
 看不到；漏掉的表现是 exe --selftest 通过、真正连 broker 或按键/粘贴时才炸:
   1. remote/transports/peerjs/adapter.py -> peerjs.enums / peerjs.peer
      (peerjs 是仓库里无 __init__.py 的命名空间包，collect_submodules 不可靠)
   2. remote/transports/peerjs/adapter.py -> remote.ice
-  3. remote/app/cli.py -> qrcode
+  3. remote/app/cli.py -> qrcode (PNG 由 remote.app.qr_png 用标准库写，不需要 PIL)
   4. remote/app/bootstrap.py -> remote.modules.*.win32 (pynput / ctypes 后端)
 
 构建::
@@ -73,7 +77,7 @@ project_hidden = (
     ]
 )
 
-# peerjs fork: 无 __init__.py 的命名空间包，显式列全
+# peerjs fork: 无 __init__.py 的命名空间包，显式列全（不含 CLI 示例 peerroom / http_proxy）
 peerjs_hidden = [
     "peerjs.api",
     "peerjs.baseconnection",
@@ -81,11 +85,9 @@ peerjs_hidden = [
     "peerjs.enums",
     "peerjs.negotiator",
     "peerjs.peer",
-    "peerjs.peerroom",
     "peerjs.servermessage",
     "peerjs.socket",
     "peerjs.util",
-    "peerjs.ext.http_proxy",
 ]
 
 # aiortc 在 import 期就会 import av；pathex 里的 packaging/slim_av 提供
@@ -106,39 +108,36 @@ av_stub_hidden = [
 ]
 
 # peerjs fork 拉进来的 WebRTC 栈
+# - aiortc: 只收核心，不要 contrib（media/signaling 是示例/测试用途）
+# - aiohttp: peerjs.api 需要客户端；--addr 本地页需要 web。不再 collect_submodules，
+#   避免顺带拖入 aiohttp.test_utils / worker / pytest_plugin（以及 unittest）。
+# - pylibsrtp 是 CFFI 扩展：只保留编译好的 _cffi_backend，不需要纯 Python cffi/pycparser。
 webrtc_hidden = (
-    _collect("aiortc")
+    [m for m in _collect("aiortc") if not m.startswith("aiortc.contrib")]
     + _collect("aioice")
-    + _collect("aiohttp")
     + av_stub_hidden
     + [
+        "aiohttp",
+        "aiohttp.web",
         "pyee",
         "pyee.asyncio",
         "dataclasses_json",
-        "loguru",
-        "yaml",
         "cryptography",
         "OpenSSL",
         "websockets",
-        "websockets.legacy",
         "pylibsrtp",
+        "_cffi_backend",
     ]
 )
 
-# 屏幕 + 输入 + 二维码
+# 输入 + 二维码（pad 只用标准库写 QR PNG，不依赖 Pillow；Web 静态资源在 datas）
 platform_hidden = [
-    "PIL",
-    "PIL.Image",
-    "PIL.ImageGrab",
-    "PIL.ImageOps",
     "pynput",
     # pynput 的 win32 后端是运行期按平台选的，静态分析选不出来
     "pynput.keyboard._win32",
     "pynput.mouse._win32",
     "pynput._util.win32",
     "qrcode",
-    "qrcode.image.pil",
-    "qrcode.image.base",
 ]
 
 hiddenimports = list(
@@ -174,31 +173,62 @@ a = Analysis(
         # legacy 受控端的可选传输，v2 控制台程序不启动它们
         "grpc",
         "google.protobuf",
+        # pad 的二维码用标准库写 PNG；旧版截屏模块也不进 pad
+        "PIL",
+        "qrcode.image.pil",
+        "qrcode.image.styledpil",
+        "qrcode.image.styles.colormasks",
+        "qrcode.image.styles.moduledrawers.pil",
+        # 不再从包根 eager import legacy remote 模块
+        "remote.calibrate",
+        "remote.errors",
+        "remote.input",
+        "remote.monitor",
+        "remote.ocr",
+        "remote.op_registry",
+        "remote.ops",
+        "remote.params",
+        "remote.screen",
+        "remote.service",
+        "remote.toast",
+        "remote.vision",
+        "remote.window",
+        # 未使用的构建/打包运行时（避免 cffi -> setuptools -> pydoc_data 链）
+        "cffi",
+        "pycparser",
+        "setuptools",
+        "pkg_resources",
+        "_distutils_hack",
+        "distutils",
+        "packaging",
+        "pydoc",
+        "pydoc_data",
+        "unittest",
+        # 只有 peerjs CLI 示例才用的旁路依赖
+        "peerjs.ext.http_proxy",
+        "peerjs.peerroom",
+        "loguru",
+        "yaml",
+        "aiortc.contrib",
+        # pynput 非 Windows 后端
+        "pynput.keyboard._xorg",
+        "pynput.keyboard._darwin",
+        "pynput.keyboard._uinput",
+        "pynput.keyboard._dummy",
+        "pynput.mouse._xorg",
+        "pynput.mouse._darwin",
+        "pynput.mouse._dummy",
+        "pynput._util.xorg",
+        "pynput._util.xorg_keysyms",
+        "pynput._util.darwin",
+        "pynput._util.darwin_vks",
+        "pynput._util.uinput",
     ],
     noarchive=False,
     optimize=0,
 )
 pyz = PYZ(a.pure)
 
-# ---- 体积压缩：剔除 pad 永远用不到的 Pillow 可选插件/编解码二进制 ----
-# pad 只做屏幕抓取(ImageGrab) / 核心 resize / QR 矩形绘制，不打开 AVIF/WebP、
-# 不用 FreeType 字体渲染、不用 ImageCms/ImageTk。PyInstaller 的 PIL 收集逻辑
-# 会把 site-packages/PIL 下全部扩展模块带进来，这里按文件名显式过滤，省约 6MB
-# 压缩后体积（_avif 一个就 7.5MB 未压缩）。(本地已用 import blocker 验证截图/缩放/QR 正常)
-_SKIP_PIL_BINARIES = {"_avif", "_imagingft", "_imagingcms", "_imagingtk", "_webp"}
-
-
-def _keep_binary(entry):
-    dest = str(entry[0]).replace("\\", "/")
-    parts = dest.split("/")
-    if len(parts) >= 2 and parts[-2].upper() == "PIL":
-        stem = parts[-1].split(".")[0]
-        if stem in _SKIP_PIL_BINARIES:
-            return False
-    return True
-
-
-a.binaries = [entry for entry in a.binaries if _keep_binary(entry)]
 # Belt-and-suspenders: even if a hook still tries to inject PyAV/FFmpeg, drop it.
 _AV_DLL_RE = re.compile(
     r"^(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale).*\.(dll|pyd)$",

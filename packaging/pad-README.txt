@@ -10,7 +10,7 @@ kuuki-pad —— kuuki-mouse v2 手机控制端的受控端 (Windows 控制台�
      装到 %LOCALAPPDATA%\Programs\kuuki-pad，开始菜单有 kuuki-pad；
      "设置 -> 应用" 可卸载；不需要管理员权限（不弹 UAC）。
 
-  2) 便携 zip：解压后运行 kuuki-pad\kuuki-pad.exe
+  2) 便携 7z：用 7-Zip 解压（Windows 11 可直接右键解压）后运行 kuuki-pad\kuuki-pad.exe
      不写注册表，删掉目录即卸载。
 
 直接启动（随机房间 + 随机 token，每次不同）：

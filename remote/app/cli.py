@@ -54,6 +54,19 @@ def gen_room_code() -> str:
     return "".join(secrets.choice(ROOM_ALPHABET) for _ in range(ROOM_LEN))
 
 
+def _qr_png_selftest() -> bool:
+    """Exercise the stdlib QR PNG renderer without touching Pillow or disk."""
+    import qrcode
+
+    from .qr_png import PNG_SIGNATURE, qr_png_bytes
+
+    qr = qrcode.QRCode(border=2, box_size=4)
+    qr.add_data(pair_url("SELFTEST", "token"))
+    qr.make(fit=True)
+    data = qr_png_bytes(qr)
+    return data.startswith(PNG_SIGNATURE) and data.endswith(b"IEND" + b"\xae\x42\x60\x82")
+
+
 def pair_url(room: str, token: str | None) -> str:
     """GitHub Pages URL with room code and token in the fragment (never sent to server)."""
     base = f"{PAGE_URL}#/{room}"
@@ -140,11 +153,13 @@ def print_pairing(
     try:
         import qrcode
 
+        from .qr_png import write_qr_png
+
         qr = qrcode.QRCode(border=2, box_size=8)
         qr.add_data(qr_target)
         qr.make(fit=True)
         out = Path(config.qr_file).resolve()
-        qr.make_image().save(out)
+        write_qr_png(qr, out)
         try:
             out.chmod(0o600)
         except Exception:
@@ -313,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             "ingress": transport.ingress.describe(),
             "av_stub": _av_stub_active(),
+            "qr_png": _qr_png_selftest(),
         }
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0

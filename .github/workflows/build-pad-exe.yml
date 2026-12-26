@@ -146,16 +146,22 @@ jobs:
           Copy-Item 'packaging\pad-README.txt' 'dist\kuuki-pad\README.txt'
           $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
           if (Test-Path -LiteralPath $sevenZip) {
-            $archive = 'kuuki-pad-windows-x64.7z'
+            $archive = Join-Path (Get-Location) 'kuuki-pad-windows-x64.7z'
             if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
             # 7z LZMA2 固实压缩；比 Deflate zip（且通常比 Inno setup.exe）小得多。
-            & $sevenZip a -t7z -m0=lzma2 -mx=9 -md=256m -mfb=273 -ms=on -bso0 -bsp0 $archive 'dist\kuuki-pad\*'
-            if ($LASTEXITCODE -ne 0) { throw "7-Zip 压缩 7z 失败 (退出码 $LASTEXITCODE)" }
+            # 从 dist 目录打包 kuuki-pad\*，解压后得到顶层 kuuki-pad\kuuki-pad.exe。
+            Push-Location 'dist'
+            try {
+              & $sevenZip a -t7z -m0=lzma2 -mx=9 -md=256m -mfb=273 -ms=on -bso0 -bsp0 $archive 'kuuki-pad\*'
+              if ($LASTEXITCODE -ne 0) { throw "7-Zip 压缩 7z 失败 (退出码 $LASTEXITCODE)" }
+            } finally {
+              Pop-Location
+            }
           } else {
             Write-Host '7-Zip 不可用，退回 Deflate zip（比 setup.exe 大，仅作兜底）'
             $archive = 'kuuki-pad-windows-x64.zip'
             if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
-            Compress-Archive -Path 'dist\kuuki-pad\*' -DestinationPath $archive -Force
+            Compress-Archive -Path 'dist\kuuki-pad' -DestinationPath $archive -Force
           }
           Get-Item $archive | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
           $badPil = @(Get-ChildItem 'dist\kuuki-pad' -Recurse -ErrorAction SilentlyContinue |

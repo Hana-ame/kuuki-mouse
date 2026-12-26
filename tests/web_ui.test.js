@@ -42,6 +42,36 @@ check('app.js 使用 PeerJS 建立 DataConnection',
 check('style.css 包含手机键盘样式', css.includes('.kbd-row'), true);
 check('键盘页内容贴屏幕下方', css.includes('#view-keys > .mod-strip { margin-top: auto; }'), true);
 
+// ---------------- PWA 安装条件（manifest + 192/512 PNG 图标 + service worker） ----------------
+console.log('--- PWA installability ---');
+check('index.html 引用 manifest.json', html.includes('rel="manifest" href="manifest.json"'), true);
+check('index.html 引用 apple-touch-icon', html.includes('rel="apple-touch-icon"'), true);
+const manifestPath = path.join(ROOT, 'web', 'manifest.json');
+const swPath = path.join(ROOT, 'web', 'sw.js');
+check('manifest.json 存在', fs.existsSync(manifestPath), true);
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+check('manifest display=standalone', manifest.display, 'standalone');
+check('manifest start_url/scope 相对当前目录', [manifest.start_url, manifest.scope], ['./', './']);
+const iconSpecs = [
+    ['icons/icon-192.png', 192],
+    ['icons/icon-512.png', 512],
+    ['icons/maskable-512.png', 512],
+    ['icons/apple-touch-icon.png', 180],
+];
+for (const [rel, size] of iconSpecs) {
+    const p = path.join(ROOT, 'web', rel);
+    let dims = null;
+    if (fs.existsSync(p)) {
+        const b = fs.readFileSync(p);
+        if (b.slice(1, 4).toString() === 'PNG') dims = [b.readUInt32BE(16), b.readUInt32BE(20)];
+    }
+    check(`${rel} 存在且为 ${size}x${size} PNG`, dims, [size, size]);
+}
+const iconPurposes = (manifest.icons || []).map((i) => `${i.sizes}:${i.purpose || 'any'}:${i.type}`);
+check('manifest icons 覆盖 192/512 any + maskable', iconPurposes.includes('192x192:any:image/png') && iconPurposes.includes('512x512:any:image/png') && iconPurposes.includes('512x512:maskable:image/png'), true);
+check('sw.js 存在并实现 fetch handler', fs.existsSync(swPath) && fs.readFileSync(swPath, 'utf8').includes("addEventListener('fetch'"), true);
+check('app.js 注册 ./sw.js', src.includes("register('./sw.js'"), true);
+
 // ---------------- 最小 DOM 桩 ----------------
 const els = {};
 function mkEl(tag) {

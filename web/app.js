@@ -1156,4 +1156,11 @@
       air: AIR,
     };
   }
+
+  // PWA: register same-origin service worker (required for Chrome/Edge installability).
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+    }, { once: true });
+  }
 })();

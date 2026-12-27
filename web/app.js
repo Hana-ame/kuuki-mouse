@@ -331,6 +331,8 @@
   function onConnGone(conn) {
     if (state.conn !== conn) return;
     state.authed = false;
+    cancelPadGesture();
+    stopAllRepeats();
     rejectPending('连接断开');
     state.dragPending = false;
     resetDragUI();
@@ -529,9 +531,11 @@
     // Synchronous/very short flicks are treated as direct scroll only; avoids
     // synthetic test events (same timestamp) and accidental micro-flicks.
     if (now - g.t0 < 80) return;
-    const samples = (g.scrollSamples || []).filter((s) => now - s.t <= 90);
+    const samples = (g.scrollSamples || []).filter((s) => now - s.t <= 120);
     if (samples.length < 2) return;
     const first = samples[0], last = samples[samples.length - 1];
+    // 手指在松手前已经停住：按精准停住处理，不把之前的滑动速度当成甩动。
+    if (now - last.t > 45) return;
     const span = last.t - first.t;
     if (span < 30) return;
     let vx = (last.x - first.x) / span;
@@ -586,6 +590,7 @@
   function resetPairState(g) {
     if (!g) return;
     if (g.scrollMode === 'pinch') stopPinch();
+    g.inertia = null;
     g.pairAvg = null;
     g.scrollStartAvg = null;
     g.scrollArmed = false;
@@ -601,13 +606,16 @@
 
   function padAccelGain(g, dx, dy, now) {
     if (!g) return 1;
-    const dt = Math.min(250, Math.max(8, now - (g.lastMoveT || now)));
+    const rawDt = now - (g.lastMoveT || now);
+    const paused = rawDt > 80;
+    // 停顿后重新起手按新鲜采样计算，避免旧停顿把首帧速度稀释成低速。
+    const dt = paused ? 16 : Math.min(250, Math.max(8, rawDt));
     g.lastMoveT = now;
     const speed = Math.hypot(dx, dy) / dt;
     const span = PAD_ACCEL_FAST_SPEED - PAD_ACCEL_SLOW_SPEED;
     const t = Math.min(1, Math.max(0, (speed - PAD_ACCEL_SLOW_SPEED) / span));
     const target = PAD_ACCEL_MIN + (PAD_ACCEL_MAX - PAD_ACCEL_MIN) * t;
-    g.accelSpeed = g.accelSpeed ? (g.accelSpeed * 0.7 + target * 0.3) : target;
+    g.accelSpeed = (!g.accelSpeed || paused) ? target : (g.accelSpeed * 0.7 + target * 0.3);
     return g.accelSpeed;
   }
 
@@ -753,7 +761,10 @@
       const dx = nowX - p.lastX, dy = nowY - p.lastY;
       p.x = p.lastX = nowX; p.y = p.lastY = nowY;
       // 双指手势抬起一根手指后，剩余手指不再移动光标（避免收尾滑一下）。
-      if (gesture && gesture.suppressSingle) return;
+      if (gesture && gesture.suppressSingle) {
+        if (Math.hypot(nowX - gesture.startX, nowY - gesture.startY) > TAP_MOVE_PX) gesture.moved = true;
+        return;
+      }
       if (gesture && gesture.tapDrag === 'armed') {
         const dist = Math.hypot(nowX - gesture.startX, nowY - gesture.startY);
         if (dist < TAP_DRAG_START_PX) return; // wait before issuing down/moves so drag starts at the tap point
@@ -800,7 +811,22 @@
           return;
         }
         const avgDist = Math.hypot(avg.x - gesture.scrollStartAvg.x, avg.y - gesture.scrollStartAvg.y);
-        if (avgDist >= SCROLL_DEADZONE) {
+        const pinchChangedPx = Math.abs(dist - gesture.pinchStartDist);
+        const pinchRatio = gesture.pinchStartDist > 0 ? dist / gesture.pinchStartDist : 1;
+        const wantsScroll = avgDist >= SCROLL_DEADZONE;
+        const wantsPinch = pinchChangedPx >= PINCH_DEADZONE_PX
+          && Math.abs(pinchRatio - 1) >= PINCH_DEADZONE_RATIO;
+        // 单手拇指锚定、另一指张开时，平均位移也可能越过滚动死区；
+        // 捏合变化明显大于整体平移时优先判为捏合，避免错误锁进滚动。
+        if (wantsPinch && (!wantsScroll || pinchChangedPx > avgDist * 1.2)) {
+          gesture.scrollMode = 'pinch';
+          gesture.moved = true;
+          gesture.pinchPrevDist = dist;
+          gesture.pinchAccum = 0;
+          startPinch();
+          return;
+        }
+        if (wantsScroll) {
           // 超过启动死区才进入滚轮，并从当前点重新累计，避免刚越线就跳一格。
           gesture.scrollMode = 'scroll';
           gesture.scrollArmed = true;
@@ -813,17 +839,7 @@
           gesture.scrollSamples = [{ t: now, x: avg.x, y: avg.y }];
           return;
         }
-        const pinchChangedPx = Math.abs(dist - gesture.pinchStartDist);
-        const pinchRatio = gesture.pinchStartDist > 0 ? dist / gesture.pinchStartDist : 1;
-        if (pinchChangedPx >= PINCH_DEADZONE_PX && Math.abs(pinchRatio - 1) >= PINCH_DEADZONE_RATIO) {
-          gesture.scrollMode = 'pinch';
-          gesture.moved = true;
-          gesture.pinchPrevDist = dist;
-          gesture.pinchAccum = 0;
-          startPinch();
-          return;
-        }
-        if (avgDist > TAP_MOVE_PX) gesture.moved = true;
+        if (avgDist > TAP_MOVE_PX || pinchChangedPx > TAP_MOVE_PX) gesture.moved = true;
         gesture.pairAvg = avg;
         return;
       }
@@ -845,7 +861,10 @@
         if (gesture.scrollAxis === 'x') ddy = 0;
         else if (gesture.scrollAxis === 'y') ddx = 0;
         gesture.scrollSamples.push({ t: now, x: avg.x, y: avg.y });
-        if (gesture.scrollSamples.length > 16) gesture.scrollSamples.shift();
+        while (gesture.scrollSamples.length > 1 && now - gesture.scrollSamples[0].t > 120) {
+          gesture.scrollSamples.shift();
+        }
+        if (gesture.scrollSamples.length > 48) gesture.scrollSamples.shift();
         gesture.scrollAccX += ddx; gesture.scrollAccY += ddy;
         const sx = Math.trunc(gesture.scrollAccX / SCROLL_STEP);
         const sy = Math.trunc(gesture.scrollAccY / SCROLL_STEP);
@@ -875,15 +894,18 @@
         // 重新以剩余手指为单指起点，避免两根手指的间距被误当成位移。
         gesture.startX = rem.x;
         gesture.startY = rem.y;
-        if (gesture.scrollMode === 'scroll') {
-          // 记住滚动速度采样，等最后一根手指抬起时再启动惯性。
-          gesture.inertia = {
+        // 只有正常抬手才保留滚动惯性快照；pointercancel/lostpointercapture
+        // 说明手势已被系统打断（或捕获丢失），不能再补发惯性或误判右键。
+        const keepInertia = !isCancel && gesture.scrollMode === 'scroll'
+          ? {
             scrollMode: 'scroll', scrollArmed: true, scrollAxis: gesture.scrollAxis,
             scrollSamples: gesture.scrollSamples.slice(), t0: gesture.t0,
-          };
-        }
+          }
+          : null;
         gesture.suppressSingle = true;
         resetPairState(gesture);
+        gesture.inertia = keepInertia;
+        if (isCancel) gesture.moved = true;
       }
     } else if (pointers.size === 2 && gesture) {
       // 3 -> 2 fingers: rebaseline the remaining pair so it cannot inherit an old scroll vector.
@@ -1052,6 +1074,7 @@
     button.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      stopScrollInertia();
       stop();
       repeatStops.add(stop);
       activePointer = e.pointerId;

@@ -1202,6 +1202,133 @@ dragPromise.then(async () => {
     padEl.emit('pointerup', padUpEv(140, 150, 562));
     t.cancelPadGesture();
 
+    console.log('--- 触摸板边界情况 ---');
+    // 3→2 指重新基线：捏合中第三指介入释放 Ctrl；抬走第三指后剩余两指同向滑动重新滚动
+    const b32Sent = [];
+    t.state.conn = { open: true, send: (m) => b32Sent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(100, 150, 601));
+    padEl.emit('pointerdown', padDownEv(140, 150, 602));
+    padEl.emit('pointermove', padMoveEv(60, 150, 601)); // dist 40->80，平均位移 20 -> 捏合
+    check('3→2 前置：捏合启动 Ctrl', keyArgs(b32Sent), [{ key: 'ctrl', action: 'press' }]);
+    padEl.emit('pointerdown', padDownEv(120, 190, 603));
+    check('3→2 前置：第三指介入释放 Ctrl', keyArgs(b32Sent),
+        [{ key: 'ctrl', action: 'press' }, { key: 'ctrl', action: 'release' }]);
+    const b32Before = dyScroll(b32Sent);
+    padEl.emit('pointermove', padMoveEv(60, 160, 601));
+    padEl.emit('pointermove', padMoveEv(140, 160, 602));
+    padEl.emit('pointermove', padMoveEv(120, 200, 603));
+    check('三指阶段不继续缩放滚轮', dyScroll(b32Sent), b32Before);
+    padEl.emit('pointerup', padUpEv(120, 200, 603)); // 3 → 2
+    let b32y = 160;
+    for (let i = 1; i <= 5; i++) {
+        b32y = 160 + i * 7;
+        padEl.emit('pointermove', padMoveEv(60, b32y, 601));
+        padEl.emit('pointermove', padMoveEv(140, b32y, 602));
+    }
+    check('3→2 重基线后剩余双指同向滑动重新产生滚轮', dyScroll(b32Sent) > b32Before, true);
+    check('3→2 重基线后不重复按下 Ctrl', keyArgs(b32Sent),
+        [{ key: 'ctrl', action: 'press' }, { key: 'ctrl', action: 'release' }]);
+    padEl.emit('pointerup', padUpEv(60, b32y, 601));
+    padEl.emit('pointerup', padUpEv(140, b32y, 602));
+    check('3→2 收尾松开不误发右键', clickArgs(b32Sent), []);
+    t.cancelPadGesture();
+
+    // tap-then-drag 时间与距离边界（<=200ms 且 <=36px 才算第二击；轻点 <=219ms 且位移 <=8px）
+    const bTapSent = [];
+    t.state.conn = { open: true, send: (m) => bTapSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    const realPerfNow2 = performance.now;
+    let bNow = 30000;
+    performance.now = () => bNow;
+    try {
+        padEl.emit('pointerdown', padDownEv(100, 100, 611));
+        bNow = 30000;
+        padEl.emit('pointerup', padUpEv(100, 100, 611));
+        bNow = 30200; // 精确 200ms
+        padEl.emit('pointerdown', padDownEv(136, 100, 612)); // 精确 36px
+        check('200ms/36px 边界内：第二击落指进入 tap-drag armed 且未先发 click',
+            bTapSent.filter((m) => m.op === 'mouse.click').length, 0);
+        padEl.emit('pointermove', padMoveEv(150, 100, 612));
+        check('200ms/36px 边界内：移动超过 6px 发 mouse.down(left)',
+            bTapSent.filter((m) => m.op === 'mouse.down').map((m) => m.args), [{ button: 'left' }]);
+        padEl.emit('pointerup', padUpEv(150, 100, 612));
+        check('200ms/36px 边界 tap-drag 结束发 mouse.up 且无 click',
+            [bTapSent.filter((m) => m.op === 'mouse.up').length, bTapSent.filter((m) => m.op === 'mouse.click').length],
+            [1, 0]);
+        t.cancelPadGesture();
+
+        bTapSent.length = 0;
+        bNow = 40000;
+        padEl.emit('pointerdown', padDownEv(100, 100, 613));
+        padEl.emit('pointerup', padUpEv(100, 100, 613));
+        bNow = 40201; // 201ms 超过边界
+        padEl.emit('pointerdown', padDownEv(136, 100, 614));
+        check('201ms 超过边界：第二击落指前先补发第一次 click，不进入拖动',
+            [bTapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), bTapSent.some((m) => m.op === 'mouse.down')],
+            [[{ button: 'left' }], false]);
+        padEl.emit('pointermove', padMoveEv(150, 100, 614));
+        padEl.emit('pointerup', padUpEv(150, 100, 614));
+        check('201ms 越界后的移动不作为 tap-drag 发 mouse.down', bTapSent.some((m) => m.op === 'mouse.down'), false);
+        t.cancelPadGesture();
+
+        bTapSent.length = 0;
+        bNow = 50000;
+        padEl.emit('pointerdown', padDownEv(100, 100, 615));
+        padEl.emit('pointerup', padUpEv(100, 100, 615));
+        bNow = 50050;
+        padEl.emit('pointerdown', padDownEv(137, 100, 616)); // 37px 超过 36px 边界
+        check('37px 超过边界：先补发第一次 click，不进入拖动',
+            [bTapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), bTapSent.some((m) => m.op === 'mouse.down')],
+            [[{ button: 'left' }], false]);
+        padEl.emit('pointerup', padUpEv(137, 100, 616));
+        t.cancelPadGesture();
+
+        bTapSent.length = 0;
+        bNow = 60000;
+        padEl.emit('pointerdown', padDownEv(100, 100, 617));
+        bNow = 60219; // 219ms < 220ms
+        padEl.emit('pointerup', padUpEv(100, 100, 617));
+        t.flushPendingTap();
+        check('219ms 轻点（<220ms）仍发左键 click',
+            bTapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), [{ button: 'left' }]);
+        t.cancelPadGesture();
+
+        bTapSent.length = 0;
+        bNow = 70000;
+        padEl.emit('pointerdown', padDownEv(100, 100, 618));
+        bNow = 70220; // 220ms 不满足 <220ms
+        padEl.emit('pointerup', padUpEv(100, 100, 618));
+        t.flushPendingTap();
+        check('220ms 按住（不满足 <220ms）不发 click', bTapSent.filter((m) => m.op === 'mouse.click').length, 0);
+        t.cancelPadGesture();
+
+        bTapSent.length = 0;
+        bNow = 80000;
+        padEl.emit('pointerdown', padDownEv(100, 100, 619));
+        bNow = 80050;
+        padEl.emit('pointermove', padMoveEv(108, 100, 619)); // 精确 8px
+        padEl.emit('pointerup', padUpEv(108, 100, 619));
+        t.flushPendingTap();
+        check('单指移动 8px（不满足 >8px）仍算轻点发 click',
+            bTapSent.filter((m) => m.op === 'mouse.click').map((m) => m.args), [{ button: 'left' }]);
+        t.cancelPadGesture();
+
+        bTapSent.length = 0;
+        bNow = 90000;
+        padEl.emit('pointerdown', padDownEv(100, 100, 620));
+        bNow = 90050;
+        padEl.emit('pointermove', padMoveEv(108.5, 100, 620)); // 8.5px > 8px
+        padEl.emit('pointerup', padUpEv(108.5, 100, 620));
+        t.flushPendingTap();
+        check('单指移动 8.5px（>8px）不算轻点，不补发 click', bTapSent.filter((m) => m.op === 'mouse.click').length, 0);
+    } finally {
+        performance.now = realPerfNow2;
+        t.cancelPadGesture();
+    }
+
     console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
     process.exit(fail ? 1 : 0);
 });

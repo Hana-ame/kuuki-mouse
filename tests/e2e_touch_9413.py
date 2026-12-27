@@ -324,7 +324,193 @@ async def main():
         else:
             print("  skip 滚轮按钮不在当前视口内", wheel)
 
-        # 7) 真实连接断开（fake WS close 触发 onConnGone）：清理 active/手势
+        # 7) 边界情况：板外起手、贴边拖出、圆角内起手、双指滑出底边
+        print("  -- 边界：板外起手不误触 --")
+        await reset()
+        await touch("touchStart", [pt(r["x"] - 6, cy, 71)])
+        await asyncio.sleep(0.016)
+        await touch("touchMove", [pt(r["x"] - 6, cy + 20, 71)])
+        await asyncio.sleep(0.016)
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.03)
+        fr = await frames()
+        active_outside = await ev("document.getElementById('touchpad').classList.contains('active')")
+        plog = json.loads(await ev("JSON.stringify(window.__pointerLog)"))
+        check("从触摸板外起手不触发触摸板/不发帧", [fr, active_outside, plog], [[], False, []])
+
+        print("  -- 边界：贴右边缘起手并拖出板外 --")
+        await reset()
+        right = r["x"] + r["w"]
+        edge_x = right - 6
+        await touch("touchStart", [pt(edge_x, cy, 72)])
+        for nx in (edge_x + 5, edge_x + 10, edge_x + 14):
+            await asyncio.sleep(0.016)
+            await touch("touchMove", [pt(nx, cy, 72)])
+        await asyncio.sleep(0.05)
+        fr = await frames()
+        active_mid = await ev("document.getElementById('touchpad').classList.contains('active')")
+        plog = json.loads(await ev("JSON.stringify(window.__pointerLog)"))
+        moves = [(f.get("args") or {}) for f in fr if f.get("op") == "mouse.move_rel"]
+        out_moves = [x for x in plog if x["type"] == "pointermove" and x["x"] > right]
+        check("贴右边缘起手可正常移动光标", any((m.get("dx") or 0) > 0 for m in moves), True)
+        check("拖出触摸板右侧仍收到 pad pointermove（指针捕获）", len(out_moves) >= 1, True)
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.03)
+        fr = await frames()
+        active_after = await ev("document.getElementById('touchpad').classList.contains('active')")
+        check("拖出板外松开不误发点击且 active 清理", [clicks(fr), active_mid, active_after], [[], True, False])
+        await ev("window.__kuukiPad.cancelPadGesture()")
+
+        print("  -- 边界：圆角内起手斜向拖动 --")
+        await reset()
+        corner_x, corner_y = r["x"] + 12, r["y"] + 12
+        await touch("touchStart", [pt(corner_x, corner_y, 73)])
+        for i in range(1, 5):
+            await asyncio.sleep(0.016)
+            await touch("touchMove", [pt(corner_x + i * 9, corner_y + i * 7, 73)])
+        await asyncio.sleep(0.05)
+        fr = await frames()
+        moves = [(f.get("args") or {}) for f in fr if f.get("op") == "mouse.move_rel"]
+        check("圆角内起手斜向拖动产生 dx/dy 位移",
+              [any((m.get("dx") or 0) > 0 for m in moves), any((m.get("dy") or 0) > 0 for m in moves)],
+              [True, True])
+        check("圆角内拖动不误发左键 click", clicks(fr), [])
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.03)
+        check("圆角拖动松开后不误发 click", clicks(await frames()), [])
+        await ev("window.__kuukiPad.cancelPadGesture()")
+
+        print("  -- 边界：双指滑出底边仍继续滚动 --")
+        await reset()
+        bottom = r["y"] + r["h"]
+        ty = bottom - 22
+        await touch("touchStart", [pt(p1x, ty, 74)])
+        await touch("touchStart", [pt(p1x, ty, 74), pt(p2x, ty, 75)])
+        await touch("touchMove", [pt(p1x, ty, 74), pt(p2x, ty, 75)])
+        await asyncio.sleep(0.016)
+        before_outside = None
+        for _ in range(10):
+            ty += 9
+            if ty > bottom and before_outside is None:
+                before_outside = dy_sum(await frames())
+            await asyncio.sleep(0.016)
+            await touch("touchMove", [pt(p1x, ty, 74), pt(p2x, ty, 75)])
+        await asyncio.sleep(0.03)
+        fr = await frames()
+        active_out = await ev("document.getElementById('touchpad').classList.contains('active')")
+        if before_outside is None:
+            before_outside = 0
+        check("双指越过底边后仍继续发送滚轮", dy_sum(fr) > before_outside, True)
+        out_moves = json.loads(await ev(f"JSON.stringify(window.__pointerLog.filter(x=>x.type==='pointermove' && x.y > {bottom}))"))
+        check("双指越过底边后仍收到 pad pointermove", len(out_moves) >= 1, True)
+        await asyncio.sleep(0.05)
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.04)
+        fr = await frames()
+        active_after = await ev("document.getElementById('touchpad').classList.contains('active')")
+        check("双指从板外松开不误发右键且清理 active", [clicks(fr), active_out, active_after], [[], True, False])
+        await ev("window.__kuukiPad.cancelPadGesture()")
+
+        # 8) 边界：圆角附近 tap-then-drag
+        print("  -- 边界：角落轻击后拖动 --")
+        await reset()
+        tx, ty2 = r["x"] + r["w"] - 30, r["y"] + r["h"] - 30
+        await touch("touchStart", [pt(tx, ty2, 76)])
+        await asyncio.sleep(0.02)
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.04)
+        first_tap_frames = await frames()
+        await touch("touchStart", [pt(tx, ty2, 77)])
+        await asyncio.sleep(0.02)
+        await touch("touchMove", [pt(tx - 12, ty2 - 8, 77)])
+        await asyncio.sleep(0.03)
+        await touch("touchMove", [pt(tx - 30, ty2 - 20, 77)])
+        await asyncio.sleep(0.05)
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.04)
+        fr = await frames()
+        ops = [f.get("op") for f in fr]
+        tap_dragging_after = await ev("window.__kuukiPad.state.tapDragging")
+        check("角落第一击待定时不提前发 click", clicks(first_tap_frames), [])
+        check("角落轻击后拖动发 down→move_rel→up 且不发 click",
+              [ops.count("mouse.down"), any(op == "mouse.move_rel" for op in ops),
+               ops[-1] if ops else None, clicks(fr), tap_dragging_after],
+              [1, True, "mouse.up", [], False])
+        await ev("window.__kuukiPad.cancelPadGesture()")
+
+        # 9) 边界：第二指落在板外不应被当成双指手势
+        print("  -- 边界：第二指落在板外 --")
+        await reset()
+        await touch("touchStart", [pt(cx, cy, 78)])
+        await asyncio.sleep(0.016)
+        outside_x = r["x"] - 5
+        await touch("touchStart", [pt(cx, cy, 78), pt(outside_x, cy, 79)])
+        await asyncio.sleep(0.016)
+        await touch("touchMove", [pt(cx, cy + 45, 78), pt(outside_x, cy, 79)])
+        await asyncio.sleep(0.05)
+        fr = await frames()
+        plog = json.loads(await ev("JSON.stringify(window.__pointerLog)"))
+        pad_downs = [x for x in plog if x["type"] == "pointerdown"]
+        check("第二指在板外时 pad 只收到单指 down", len(pad_downs), 1)
+        check("第二指在板外不误触发滚轮，仍按单指移动光标",
+              [scrolls(fr), any(f.get("op") == "mouse.move_rel" for f in fr)],
+              [[], True])
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.04)
+        fr = await frames()
+        check("第二指在板外松开不误发右键/滚轮", [clicks(fr), scrolls(fr)], [[], []])
+        await ev("window.__kuukiPad.cancelPadGesture()")
+
+        # 10) 边界：捏合中第三指介入，3→2 后重新建基线再滚动
+        print("  -- 边界：三指介入后 3→2 重基线 --")
+        await reset()
+        await touch("touchStart", [pt(cx - 20, cy, 81)])
+        await touch("touchStart", [pt(cx - 20, cy, 81), pt(cx + 20, cy, 82)])
+        await touch("touchMove", [pt(cx - 20, cy, 81), pt(cx + 20, cy, 82)])
+        await asyncio.sleep(0.016)
+        await touch("touchMove", [pt(cx - 60, cy, 81), pt(cx + 20, cy, 82)])
+        await asyncio.sleep(0.016)
+        await touch("touchMove", [pt(cx - 80, cy, 81), pt(cx + 20, cy, 82)])
+        await asyncio.sleep(0.016)
+        fr_pinch = await frames()
+        check("三指介入前已进入捏合并按下 Ctrl",
+              [keys(fr_pinch), dy_sum(fr_pinch) > 0],
+              [[{"key": "ctrl", "action": "press"}], True])
+        await touch("touchStart", [pt(cx - 80, cy, 81), pt(cx + 20, cy, 82), pt(cx, cy + 45, 83)])
+        await asyncio.sleep(0.016)
+        fr_three_down = await frames()
+        check("第三指落下立刻释放 Ctrl", keys(fr_three_down),
+              [{"key": "ctrl", "action": "press"}, {"key": "ctrl", "action": "release"}])
+        dy_before_three_move = dy_sum(fr_three_down)
+        for i in range(1, 4):
+            await asyncio.sleep(0.016)
+            await touch("touchMove", [pt(cx - 80, cy + i * 10, 81),
+                                      pt(cx + 20, cy + i * 10, 82),
+                                      pt(cx, cy + 45 + i * 10, 83)])
+        fr_three = await frames()
+        check("三指阶段不再继续缩放滚轮", dy_sum(fr_three), dy_before_three_move)
+        # 只抬起第三指，留两指
+        await touch("touchEnd", [pt(cx, cy + 75, 83)])
+        await asyncio.sleep(0.03)
+        plog = json.loads(await ev("JSON.stringify(window.__pointerLog.filter(x=>x.type==='pointerup'))"))
+        check("3→2 仅抬起第三指，前两指仍保持", len(plog), 1)
+        dy_before_rebase = dy_sum(await frames())
+        base_y = cy + 30
+        for i in range(1, 6):
+            await asyncio.sleep(0.016)
+            await touch("touchMove", [pt(cx - 80, base_y + i * 7, 81), pt(cx + 20, base_y + i * 7, 82)])
+        await asyncio.sleep(0.03)
+        fr_rebased = await frames()
+        check("3→2 重基线后双指同向滑动重新产生滚轮", dy_sum(fr_rebased) > dy_before_rebase, True)
+        check("3→2 重基线后不重复按下 Ctrl", keys(fr_rebased),
+              [{"key": "ctrl", "action": "press"}, {"key": "ctrl", "action": "release"}])
+        await touch("touchEnd", [])
+        await asyncio.sleep(0.04)
+        fr_rebased_up = await frames()
+        check("3→2 收尾松开不误发右键", clicks(fr_rebased_up), [])
+        await ev("window.__kuukiPad.cancelPadGesture()")
+
+        # 11) 真实连接断开（fake WS close 触发 onConnGone）：清理 active/手势
         print("  -- 真实断连清理 --")
         await reset()
         await touch("touchStart", [pt(cx - 20, cy, 51)])

@@ -604,6 +604,17 @@
     g.pinchAccum = 0;
   }
 
+  function initPairBaseline(g) {
+    if (!g || pointers.size !== 2) return;
+    const pts = Array.from(pointers.values());
+    const avg = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    g.scrollStartAvg = avg;
+    g.pairAvg = avg;
+    g.pinchStartDist = dist;
+    g.pinchPrevDist = dist;
+  }
+
   function padAccelGain(g, dx, dy, now) {
     if (!g) return 1;
     const rawDt = now - (g.lastMoveT || now);
@@ -747,6 +758,9 @@
       }
       gesture.maxPointers = Math.max(gesture.maxPointers, pointers.size);
       resetPairState(gesture);
+      // 真实触屏在第一根手指移动前不会先发一个 pointermove 基线事件；
+      // 第二指落下时就以当前两指位置建基线，避免把首次移动整段当成基线吞掉。
+      initPairBaseline(gesture);
     }
   }
 
@@ -910,6 +924,7 @@
     } else if (pointers.size === 2 && gesture) {
       // 3 -> 2 fingers: rebaseline the remaining pair so it cannot inherit an old scroll vector.
       resetPairState(gesture);
+      initPairBaseline(gesture);
     }
     if (pointers.size === 0) {
       pad.classList.remove('active');

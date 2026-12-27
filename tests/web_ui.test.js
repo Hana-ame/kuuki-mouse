@@ -1051,6 +1051,157 @@ dragPromise.then(async () => {
     padEl.emit('pointerup', padUpEv(140, 150, 402));
     t.cancelPadGesture();
 
+    console.log('--- 审计必测项补充 ---');
+    // 捏合缩小 + 第三指介入释放 Ctrl + 不再继续缩放
+    const shrinkSent = [];
+    t.state.conn = { open: true, send: (m) => shrinkSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(100, 150, 501));
+    padEl.emit('pointerdown', padDownEv(140, 150, 502));
+    padEl.emit('pointermove', padMoveEv(100, 150, 501)); // 基线间距 40
+    padEl.emit('pointermove', padMoveEv(112, 150, 501)); // 间距 28 -> 捏合
+    check('捏合缩小启动 Ctrl 按下', keyArgs(shrinkSent), [{ key: 'ctrl', action: 'press' }]);
+    padEl.emit('pointermove', padMoveEv(124, 150, 501)); // 间距 16 -> 连续缩小
+    check('捏合缩小发 dy<0 的滚轮缩放', dyScroll(shrinkSent) < 0, true);
+    padEl.emit('pointerdown', padDownEv(200, 150, 503)); // 2 -> 3 指
+    check('捏合中第三指落下立刻释放 Ctrl', keyArgs(shrinkSent),
+        [{ key: 'ctrl', action: 'press' }, { key: 'ctrl', action: 'release' }]);
+    const shrinkBefore = dyScroll(shrinkSent);
+    padEl.emit('pointermove', padMoveEv(100, 150, 501));
+    padEl.emit('pointermove', padMoveEv(220, 150, 503));
+    padEl.emit('pointermove', padMoveEv(140, 150, 502));
+    check('第三指落下后不再继续缩放滚轮', dyScroll(shrinkSent), shrinkBefore);
+    padEl.emit('pointerup', padUpEv(100, 150, 501));
+    padEl.emit('pointerup', padUpEv(200, 150, 503));
+    padEl.emit('pointerup', padUpEv(140, 150, 502));
+    check('三指结束不误发右键', clickArgs(shrinkSent), []);
+    t.cancelPadGesture();
+
+    // 捏合中 window blur 释放 Ctrl
+    const blurPadSent = [];
+    t.state.conn = { open: true, send: (m) => blurPadSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(100, 150, 511));
+    padEl.emit('pointerdown', padDownEv(140, 150, 512));
+    padEl.emit('pointermove', padMoveEv(100, 150, 511));
+    padEl.emit('pointermove', padMoveEv(112, 150, 511));
+    check('blur 前捏合已按下 Ctrl', keyArgs(blurPadSent), [{ key: 'ctrl', action: 'press' }]);
+    global.window.emit('blur', {});
+    check('捏合中 window blur 立即释放 Ctrl', keyArgs(blurPadSent),
+        [{ key: 'ctrl', action: 'press' }, { key: 'ctrl', action: 'release' }]);
+    t.cancelPadGesture();
+
+    // 双指滚动中 lostpointercapture：不得补发惯性或误发右键
+    const lostSent = [];
+    t.state.conn = { open: true, send: (m) => lostSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(100, 100, 521));
+    padEl.emit('pointerdown', padDownEv(140, 100, 522));
+    let pyLost = 100;
+    for (let i = 0; i < 12; i++) {
+        await sleep(16);
+        pyLost += 9;
+        padEl.emit('pointermove', padMoveEv(100, pyLost, 521));
+        padEl.emit('pointermove', padMoveEv(140, pyLost, 522));
+    }
+    padEl.emit('lostpointercapture', padUpEv(100, pyLost, 521, 'lostpointercapture'));
+    const afterLost = dyScroll(lostSent);
+    padEl.emit('pointerup', padUpEv(140, pyLost, 522));
+    await sleep(140);
+    check('双指滚动中一指 lostpointercapture：另一指抬起不补发惯性/右键',
+        [dyScroll(lostSent), clickArgs(lostSent)], [afterLost, []]);
+    t.cancelPadGesture();
+
+    // 高刷新率采样：160 个事件 / 160ms，旧 16 条缓冲会截断，新 48 条/120ms 窗保持惯性
+    const highSent = [];
+    t.state.conn = { open: true, send: (m) => highSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    const realNow = performance.now;
+    let fakeNow = 10000;
+    performance.now = () => fakeNow;
+    try {
+        padEl.emit('pointerdown', padDownEv(100, 100, 531));
+        padEl.emit('pointerdown', padDownEv(140, 100, 532));
+        let highY = 100;
+        for (let i = 0; i < 80; i++) {
+            fakeNow += 2;
+            highY += 1.5;
+            padEl.emit('pointermove', padMoveEv(100, highY, 531));
+            padEl.emit('pointermove', padMoveEv(140, highY, 532));
+        }
+        padEl.emit('pointerup', padUpEv(100, highY, 531));
+        padEl.emit('pointerup', padUpEv(140, highY, 532));
+        const highAtRelease = dyScroll(highSent);
+        fakeNow += 32;
+        await sleep(40);
+        check('240Hz+ 高频双指采样（160 事件/160ms）松手仍能触发惯性', dyScroll(highSent) > highAtRelease, true);
+    } finally {
+        performance.now = realNow;
+        t.cancelPadGesture();
+    }
+
+    // 横向轴锁 + 松手惯性只滚 dx，dy 始终为 0
+    const horizSent = [];
+    t.state.conn = { open: true, send: (m) => horizSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(50, 150, 541));
+    padEl.emit('pointerdown', padDownEv(90, 150, 542));
+    padEl.emit('pointermove', padMoveEv(50, 150, 541)); // 基线 avg(70,150) dist40
+    for (let i = 1; i <= 12; i++) {
+        await sleep(16);
+        padEl.emit('pointermove', padMoveEv(50 + i * 9, 150 + (i % 2), 541));
+        padEl.emit('pointermove', padMoveEv(90 + i * 9, 150 + (i % 2), 542));
+    }
+    const dxSumOf = (arr) => arr.filter((m) => m.op === 'mouse.scroll').reduce((s, m) => s + (m.args.dx || 0), 0);
+    const horizDxAtRelease = dxSumOf(horizSent);
+    padEl.emit('pointerup', padUpEv(158, 150, 541));
+    padEl.emit('pointerup', padUpEv(198, 150, 542));
+    await sleep(140);
+    check('横向轴锁惯性：松手后只续滚 dx，dy 始终为 0',
+        [dxSumOf(horizSent) > horizDxAtRelease, dyScroll(horizSent)], [true, 0]);
+    t.cancelPadGesture();
+
+    // 惯性最长 640ms 自动停止
+    const capSent = [];
+    t.state.conn = { open: true, send: (m) => capSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(100, 100, 551));
+    padEl.emit('pointerdown', padDownEv(140, 100, 552));
+    let pyCap = 100;
+    for (let i = 0; i < 12; i++) {
+        await sleep(16);
+        pyCap += 9;
+        padEl.emit('pointermove', padMoveEv(100, pyCap, 551));
+        padEl.emit('pointermove', padMoveEv(140, pyCap, 552));
+    }
+    padEl.emit('pointerup', padUpEv(100, pyCap, 551));
+    padEl.emit('pointerup', padUpEv(140, pyCap, 552));
+    await sleep(700);
+    const capAt700 = dyScroll(capSent);
+    await sleep(100);
+    check('惯性滚动超过 640ms 后自动停止（700ms 后不再滚动）', dyScroll(capSent), capAt700);
+    t.cancelPadGesture();
+
+    // 真实触屏：第二指落下后不会先发一个“原位 pointermove”基线，首帧移动必须立即生效
+    const baseSent = [];
+    t.state.conn = { open: true, send: (m) => baseSent.push(m) };
+    t.state.authed = true;
+    t.cancelPadGesture();
+    padEl.emit('pointerdown', padDownEv(100, 150, 561));
+    padEl.emit('pointerdown', padDownEv(140, 150, 562));
+    padEl.emit('pointermove', padMoveEv(60, 150, 561)); // p1 100->60：dist 40->80，平均位移 20
+    check('真实触屏无原位 pointermove：第二指落下即建基线，首帧移动即识别捏合',
+        keyArgs(baseSent), [{ key: 'ctrl', action: 'press' }]);
+    padEl.emit('pointercancel', Object.assign(padEv(60, 150, 561), { type: 'pointercancel' }));
+    padEl.emit('pointerup', padUpEv(140, 150, 562));
+    t.cancelPadGesture();
+
     console.log(fail ? `\n${fail} 项失败` : '\n全部通过');
     process.exit(fail ? 1 : 0);
 });
